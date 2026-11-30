@@ -1,0 +1,7 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+BRU,Brussel-Zuid/Midi,50.8359,4.3367,1,
+BRU1,Brussel-Zuid perron 1,50.8355,4.3371,0,BRU
+BRN,Brussel-Noord/Nord,50.8600,4.3600,1,
+ANT,Antwerpen-Centraal,51.2172,4.4210,1,
+LIE,Liège-Guillemins,50.6243,5.5667,1,
+GEN,Gent-Sint-Pieters,51.0198,3.7095,1,

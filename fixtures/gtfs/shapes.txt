@@ -1,0 +1,11 @@
+shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled
+sh_bru_ant,50.8359,4.3367,1,0
+sh_bru_ant,50.8460,4.3500,2,1500
+sh_bru_ant,50.8600,4.3600,3,3000
+sh_bru_ant,50.9500,4.3700,4,15000
+sh_bru_ant,51.1000,4.3900,5,32000
+sh_bru_ant,51.2172,4.4210,6,43000
+sh_bru_lie,50.8359,4.3367,1,0
+sh_bru_lie,50.8600,4.3600,2,3000
+sh_bru_lie,50.7500,4.8000,3,40000
+sh_bru_lie,50.6243,5.5667,4,95000

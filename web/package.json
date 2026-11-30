@@ -1,0 +1,22 @@
+{
+  "name": "@belgiantrain/web",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit -p ../../tsconfig.json"
+  },
+  "dependencies": {
+    "@belgiantrain/shared": "0.1.0",
+    "@deck.gl/geo-layers": "^9.4.2",
+    "@deck.gl/layers": "^9.4.2",
+    "@deck.gl/maplibre": "^9.4.2",
+    "deck.gl": "^9.4.2",
+    "maplibre-gl": "^6.20.0"
+  },
+  "devDependencies": {
+    "vite": "^7.1.12"
+  }
+}

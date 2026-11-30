@@ -1,0 +1,26 @@
+{
+  "name": "@belgiantrain/server",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p ../../tsconfig.json"
+  },
+  "dependencies": {
+    "@belgiantrain/shared": "0.1.0",
+    "csv-parse": "^6.1.0",
+    "fastify": "^5.6.2",
+    "fflate": "^0.8.2",
+    "gtfs-realtime-bindings": "^1.1.1",
+    "luxon": "^3.7.2",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.1",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.20.6"
+  }
+}

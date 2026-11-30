@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+data/*.zip
+.env
+.env.local
+coverage/
+playwright-report/
+test-results/
+*.log
+.DS_Store
