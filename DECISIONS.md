@@ -19,3 +19,17 @@ Non-obvious choices made while building this app, and why.
   the day, so with wall-clock time the debug map is almost always empty. When set, the server anchors
   its clock at that Brussels local time at startup and advances in real time. Dev-only; never used
   for live data.
+
+## M2 — Schedule-only engine
+
+- **GTFS times stay as relative seconds in the store; the engine converts to absolute epoch seconds
+  per service date.** The same static trip can run on today's or yesterday's service date, so fixing
+  an absolute time at parse time would break the 24:00:00 case.
+- **`updatedMs` is excluded from the WebSocket diff key.** Every SDK tick carries a new timestamp;
+  comparing it would broadcast all trains every second instead of only on real state changes.
+- **The browser derives its clock offset from `serverNowMs` in each server message** and animates the
+  shared interpolation locally. No per-frame position messages.
+- **Geometry cache as a plain JSON file (`data/rail-routes.json`)** for OSM routes: cheap to read,
+  no extra DB, and the server starts fine when the file is absent (falls back to straight lines).
+- **Static refresh compares `feed_info.feed_version`.** A failed download keeps the last good copy in
+  `data/static.gtfs.zip`; the local fixture is never re-downloaded.

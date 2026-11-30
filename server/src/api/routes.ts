@@ -1,0 +1,74 @@
+import type { FastifyInstance } from 'fastify';
+import { relevantServiceDates, type FeedMode, type Health } from '@belgiantrain/shared';
+import { serviceActiveOn } from '../gtfs/parse.js';
+import type { Config } from '../config.js';
+import type { Engine } from '../engine/engine.js';
+import type { GeometryService } from '../geometry/service.js';
+import type { ScheduleStore } from '../gtfs/store.js';
+
+export interface RouteDeps {
+  config: Config;
+  store: ScheduleStore;
+  engine: Engine;
+  geometry: GeometryService;
+  mode: () => FeedMode;
+  now: () => number;
+  realtimeStatus: () => { lastFetchMs: number | null; ageSec: number | null; stale: boolean; unmatched: number };
+}
+
+export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
+  const { config, store, engine, geometry, mode, now, realtimeStatus } = deps;
+
+  app.get('/api/stations', async () => [...store.schedule.stations.values()]);
+
+  app.get('/api/geometry/:from/:to', async (request) => {
+    const { from, to } = request.params as { from: string; to: string };
+    const result = geometry.get(from, to);
+    return {
+      id: result.id,
+      points: result.points,
+      cumulativeM: result.cumulativeM,
+      lengthM: result.lengthM,
+      approximate: result.approximate,
+    };
+  });
+
+  app.get('/api/trains/:tripId', async (request, reply) => {
+    const { tripId } = request.params as { tripId: string };
+    const trip = store.schedule.tripsById.get(tripId);
+    if (!trip) return reply.code(404).send({ error: 'Unknown trip' });
+    const schedule = store.schedule;
+    const date =
+      relevantServiceDates(now()).find((candidate) => serviceActiveOn(schedule, trip.serviceId, candidate)) ??
+      relevantServiceDates(now())[1]!;
+    const detail = engine.detail(tripId, date, now());
+    if (!detail) return reply.code(404).send({ error: 'Trip is not currently running' });
+    return detail;
+  });
+
+  app.get('/api/health', async (): Promise<Health> => {
+    const staticState = store.status;
+    return {
+      mode: mode(),
+      staticFeed: {
+        source: staticState.source,
+        version: staticState.version,
+        date: config.datasetDate ?? staticState.datasetDate,
+        loadedAtMs: staticState.loadedAtMs,
+      },
+      realtime: realtimeStatus(),
+      activeTrains: engine.activeCount,
+      nowMs: now(),
+    };
+  });
+
+  app.get('/api/config', async () => ({
+    mode: mode(),
+    mapStyleUrl: config.mapStyleUrl,
+    terrainTilesUrl: config.terrainTilesUrl,
+    terrainExaggeration: config.terrainExaggeration,
+    attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
+    clockOffsetMs: 0, // the browser derives this from serverNowMs
+    wsUrl: '/ws',
+  }));
+}

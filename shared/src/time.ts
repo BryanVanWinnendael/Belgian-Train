@@ -16,12 +16,16 @@ export function parseGtfsTime(value: string | undefined): number | null {
  * agency time zone. Anchoring at local noon and subtracting 12 real hours keeps
  * DST change days correct (2026-03-29 and 2026-10-25).
  */
-export function gtfsTimeToEpoch(serviceDate: string, value: string): number {
-  const seconds = parseGtfsTime(value);
-  if (seconds === null) throw new Error(`Invalid GTFS time: ${JSON.stringify(value)}`);
+export function gtfsSecondsToEpoch(serviceDate: string, seconds: number): number {
   const noon = DateTime.fromISO(`${serviceDate}T12:00:00`, { zone: TIME_ZONE });
   if (!noon.isValid) throw new Error(`Invalid service date: ${serviceDate}`);
   return noon.toSeconds() - 12 * 3600 + seconds;
+}
+
+export function gtfsTimeToEpoch(serviceDate: string, value: string): number {
+  const seconds = parseGtfsTime(value);
+  if (seconds === null) throw new Error(`Invalid GTFS time: ${JSON.stringify(value)}`);
+  return gtfsSecondsToEpoch(serviceDate, seconds);
 }
 
 export function brusselsDate(epochMs: number): string {
