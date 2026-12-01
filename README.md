@@ -79,7 +79,10 @@ derives its clock offset from `serverNowMs`, so a slow browser clock does not mo
 
 OpenFreeMap's Liberty style, a Terrarium DEM for terrain, MapLibre sky and extruded buildings.
 Trains are lifted by sampled terrain height. Globe is the default projection; one button switches to
-Mercator. The MapLibre worker needs `optimizeDeps.exclude: ['maplibre-gl']` in Vite; without it the
+Mercator. **OpenRailwayMap overlay (optional).** The toggle in the header adds a raster overlay from
+`tiles.openrailwaymap.org`. Its public tile server usage policy was not verified; check it (or
+self-host) before deploying with real traffic. The tile URL and size are config (`OPENRAILWAYMAP_STYLE`,
+`OPENRAILWAYMAP_TILE_SIZE`). Attribution: OpenStreetMap contributors and OpenRailwayMap (CC-BY-SA 2.0).
 dev worker fails to load (see `DECISIONS.md`).
 
 ## Using the map
@@ -110,7 +113,31 @@ PBF is not read in-process; convert it first with `osmium cat belgium.osm.pbf -o
 Routes are computed lazily per stop pair and cached in `data/rail-routes.json`. Only routable
 `railway=*` lines are used; yards, sidings, spurs and abandoned lines are excluded.
 
-## Configuration
+## Building heights (optional, heavy)
+
+Building extrusions can use real heights instead of the basemap default. The pipeline is offline;
+the app only serves a ready tileset.
+
+- **Quick win (Overture)**: `python scripts/extract-overture-buildings.py --bbox 2.5,49.45,6.45,51.55 --out data/buildings.geojson`
+  (release 2026-11-18.0; ODbL). Coverage of measured heights is low (~5%); the rest is estimated
+  from floors or an 8 m default, with `height_src = estimated`.
+- **Flanders (GRB 3D)**: download the "3D GRB" LOD1 blocks from Digitaal Vlaanderen (login required),
+  then `python scripts/normalize-buildings.py --in grb3d.* --crs EPSG:31370 --height-field roof_z
+  --ground-field ground_z --src grb3d --out data/buildings-flanders.geojson`.
+  Attribution: "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen".
+- **Wallonia**: PICC footprints; heights from a ready 3D product if available, otherwise LiDAR
+  2021-2022 (surface minus terrain, 90th percentile). Use `normalize-buildings.py` with the height
+  field, or raster zonal stats in a notebook.
+- **Brussels**: research outcome documented in DECISIONS.md; falls back to Overture/OSM if no free
+  height product is found.
+- **Merge**: `python scripts/merge-buildings.py --inputs <flanders> <wallonia> <brussels> <overture>
+  --out data/buildings-merged.geojson --report data/buildings-qa.txt`
+  then `python scripts/qa-buildings.py --in data/buildings-merged.geojson`.
+- Convert to PMTiles for production: `tippecanoe -o data/buildings.pmtiles --minimum-zoom=12
+  --maximum-zoom=15 data/buildings-merged.geojson` (install tippecanoe via your package manager).
+  Set `BUILDING_TILES_URL=/api/buildings` to serve it.
+
+Attribution for each source is added through the MapLibre source's `attribution` field.
 
 Copy `.env.example` to `.env`; every variable is documented there. The important groups:
 

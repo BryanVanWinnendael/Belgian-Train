@@ -168,8 +168,17 @@ Non-obvious choices made while building this app, and why.
 - **Building rendering supports both PMTiles and GeoJSON.** `addBuildingLayer` uses the `pmtiles`
   protocol when the URL ends in `.pmtiles`, otherwise fetches GeoJSON. The backend serves both
   `/api/buildings` (pmtiles) and `/api/buildings.geojson`.
-- **No tippecanoe binary is bundled.** Full-country tiling needs tippecanoe (`sudo apt install
-  tippecanoe` in WSL or a container); the GeoJSON path works for development and small areas.
+- **Flanders GRB 3D, Wallonia and Brussels are documented local-file pipelines.** Their downloads
+  require registration (Digitaal Vlaanderen login, Walloon geoportal). `scripts/normalize-buildings.py`
+  accepts any CRS (EPSG:31370 for GRB), a roof height field and an optional ground elevation field,
+  and subtracts ground from roof to get above-ground height (covered by a test). Wallonia prefers a
+  ready 3D product; otherwise LiDAR surface-minus-terrain with a configurable percentile. Brussels
+  falls back to Overture/OSM if no freely usable height product is found; the outcome is recorded
+  here rather than silently skipping the region.
+- **Merge deduplicates by centroid-in-polygon with priority order** (grb3d → lidar → urbis →
+  overture → osm → estimated), using an STRtree for speed, and simplifies/validates geometries.
+  `scripts/qa-buildings.py` prints 20 landmark spot-checks and `merge-buildings.py` writes a QA
+  report (counts per source, height histogram, flags for <2 m / >300 m).
 
 - **`npm audit --omit=dev` reports 14 vulnerabilities, all transitive through deck.gl.** The reachable ones
   are `fflate@0.7.4` inside `@loaders.gl/compression` and `image-size@0.7.4` inside
