@@ -10,8 +10,9 @@ from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
 
 ## Status
 
-Milestone 2 — schedule-only engine with WebSocket streaming and a 2D debug view. See
-`DECISIONS.md` for the reasoning behind non-obvious choices.
+Milestone 3 — realtime delays (GTFS-RT protobuf + mock mode), propagation rules, cancellations,
+health/staleness, and a 2D debug view that colours trains by delay. See `DECISIONS.md` for the
+reasoning behind non-obvious choices.
 
 ## Quick start (milestone 1)
 

@@ -15,6 +15,8 @@ export interface Prediction {
   stops: PredStop[];
   cancelled: boolean;
   delaySec: number;
+  /** Departure delay in GTFS-relative seconds, aligned with stops. */
+  delaysSec: number[];
 }
 
 export function scheduledPrediction(trip: ParsedTrip): Prediction {
@@ -27,6 +29,7 @@ export function scheduledPrediction(trip: ParsedTrip): Prediction {
     })),
     cancelled: false,
     delaySec: 0,
+    delaysSec: trip.stops.map(() => 0),
   };
 }
 
@@ -87,14 +90,19 @@ export class Engine {
 
     if (nowMs < firstDepMs) {
       if (nowMs < firstDepMs - this.config.preDepartureMinutes * 60_000) return null;
-      return { ...base, state: 'AT_STATION', atStopId: first.stopId };
+      return { ...base, state: 'AT_STATION', atStopId: first.stopId, delaySec: Math.round(prediction.delaysSec[0] ?? 0) };
     }
     if (nowMs > lastArrMs) return null;
 
     for (let i = 0; i < stops.length; i += 1) {
       const stop = stops[i]!;
       if (nowMs >= toMs(stop.predArrSec) && nowMs <= toMs(stop.predDepSec)) {
-        return { ...base, state: 'AT_STATION', atStopId: stop.stopId };
+        return {
+          ...base,
+          state: 'AT_STATION',
+          atStopId: stop.stopId,
+          delaySec: Math.round(prediction.delaysSec[i] ?? 0),
+        };
       }
       const next = stops[i + 1];
       if (!next || nowMs >= toMs(next.predArrSec)) continue;
@@ -113,7 +121,12 @@ export class Engine {
         lengthM: geometry.lengthM,
       };
       const estimated = positionAt(segment, geometry, nowMs, this.config.maxSpeedKmh);
-      return { ...base, segment, speedKmh: Math.round(estimated?.speedKmh ?? 0) };
+      return {
+        ...base,
+        segment,
+        delaySec: Math.round(prediction.delaysSec[i] ?? 0),
+        speedKmh: Math.round(estimated?.speedKmh ?? 0),
+      };
     }
     return null;
   }

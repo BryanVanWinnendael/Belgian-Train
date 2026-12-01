@@ -14,6 +14,7 @@ export interface ShapePoint {
 }
 
 export interface ParsedStopTime {
+  seq: number;
   stopId: string;
   arrSec: number;
   depSec: number;

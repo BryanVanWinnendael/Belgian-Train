@@ -98,7 +98,7 @@ export async function parseGtfsZip(buffer: Buffer): Promise<Schedule> {
         shapeId: v(row, 'shape_id') || null,
         stops: (sequenced.get(v(row, 'trip_id')) ?? [])
           .sort((a, b) => a.seq - b.seq)
-          .map(({ stopId, arrSec, depSec, shapeDist }) => ({ stopId, arrSec, depSec, shapeDist })),
+          .map(({ seq, stopId, arrSec, depSec, shapeDist }) => ({ seq, stopId, arrSec, depSec, shapeDist })),
       });
     });
   }

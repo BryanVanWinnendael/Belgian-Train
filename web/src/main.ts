@@ -3,10 +3,15 @@ import './style.css';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
-  <header class="topbar"><strong>Live Belgian Trains</strong><span id="status">connecting…</span></header>
+  <header class="topbar">
+    <strong>Live Belgian Trains</strong>
+    <span id="freshness"></span>
+    <span id="status">connecting…</span>
+  </header>
   <div class="debug-map"><svg id="map" viewBox="0 0 1000 760" preserveAspectRatio="xMidYMid meet"></svg></div>`;
 const svg = document.querySelector<SVGSVGElement>('#map')!;
 const status = document.querySelector<HTMLSpanElement>('#status')!;
+const freshness = document.querySelector<HTMLSpanElement>('#freshness')!;
 
 const BOUNDS = { minLon: 2.5, maxLon: 6.5, minLat: 49.4, maxLat: 51.7 };
 const project = (lon: number, lat: number): [number, number] => [
@@ -93,6 +98,29 @@ function connect(): void {
   };
 }
 
+async function refreshHealth(): Promise<void> {
+  try {
+    const health = (await (await fetch('/api/health')).json()) as {
+      mode: string;
+      realtime: { ageSec: number | null; stale: boolean };
+    };
+    if (health.mode === 'schedule-only') {
+      freshness.textContent = 'schedule only';
+      freshness.className = 'badge';
+    } else {
+      freshness.textContent = health.realtime.stale
+        ? `real-time STALE (${Math.round(health.realtime.ageSec ?? 0)}s)`
+        : `real-time ${Math.round(health.realtime.ageSec ?? 0)}s ago`;
+      freshness.className = health.realtime.stale ? 'badge stale' : 'badge';
+    }
+  } catch {
+    freshness.textContent = 'server unreachable';
+    freshness.className = 'badge stale';
+  }
+}
+
 void loadStations();
 connect();
 requestAnimationFrame(render);
+void refreshHealth();
+setInterval(() => void refreshHealth(), 5000);

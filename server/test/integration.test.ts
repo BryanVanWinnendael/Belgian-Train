@@ -9,11 +9,12 @@ afterEach(async () => {
   for (const server of openServers.splice(0)) await server.close();
 });
 
-async function start() {
+async function start(overrides: NodeJS.ProcessEnv = {}) {
   const built = await buildServer({
     GTFS_STATIC_PATH: 'fixtures/gtfs.zip',
     DEMO_TIME: '08:15',
     LOG_LEVEL: 'silent',
+    ...overrides,
   });
   await built.app.listen({ port: 0, host: '127.0.0.1' });
   openServers.push(built.app);
@@ -67,5 +68,25 @@ describe('server integration', () => {
     expect(message.type).toBe('diff');
     if (message.type === 'diff') expect(message.upsert.some((train) => train.id === 'IC3033')).toBe(true);
     socket.close();
+  });
+
+  it('runs the full pipeline in mock realtime mode and reports freshness', async () => {
+    const { app, realtime, clock, engine } = await start({ MOCK_REALTIME: 'true' });
+    await realtime.poll(clock());
+    const health = await app.inject({ method: 'GET', url: '/api/health' });
+    const body = health.json();
+    expect(body).toMatchObject({ mode: 'mock', realtime: { stale: false } });
+    expect(body.realtime.lastFetchMs).not.toBeNull();
+    const tick = engine.tick(clock());
+    expect(tick.trains.length).toBeGreaterThan(0);
+    expect(tick.trains.every((train) => typeof train.delaySec === 'number')).toBe(true);
+    expect(tick.trains.some((train) => train.delaySec !== 0 || train.state === 'MOVING')).toBe(true);
+  });
+
+  it('keeps serving schedule-only when the realtime feed is unconfigured', async () => {
+    const { app } = await start({ MOCK_REALTIME: 'false' });
+    const health = (await app.inject({ method: 'GET', url: '/api/health' })).json();
+    expect(health.mode).toBe('schedule-only');
+    expect(health.realtime).toMatchObject({ lastFetchMs: null, stale: false });
   });
 });
