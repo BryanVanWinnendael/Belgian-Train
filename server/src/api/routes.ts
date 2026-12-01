@@ -38,12 +38,13 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const trip = store.schedule.tripsById.get(tripId);
     if (!trip) return reply.code(404).send({ error: 'Unknown trip' });
     const schedule = store.schedule;
-    const date =
-      relevantServiceDates(now()).find((candidate) => serviceActiveOn(schedule, trip.serviceId, candidate)) ??
-      relevantServiceDates(now())[1]!;
-    const detail = engine.detail(tripId, date, now());
-    if (!detail) return reply.code(404).send({ error: 'Trip is not currently running' });
-    return detail;
+    // Try today first, then yesterday: a trip past 24:00 belongs to the previous service date.
+    for (const date of [...relevantServiceDates(now())].reverse()) {
+      if (!serviceActiveOn(schedule, trip.serviceId, date)) continue;
+      const detail = engine.detail(tripId, date, now());
+      if (detail) return detail;
+    }
+    return reply.code(404).send({ error: 'Trip is not currently running' });
   });
 
   app.get('/api/health', async (): Promise<Health> => {

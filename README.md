@@ -10,9 +10,9 @@ from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
 
 ## Status
 
-Milestone 5 — 3D map. MapLibre GL JS with OpenFreeMap's Liberty style, Terrarium terrain, sky and
-extruded buildings, globe/mercator toggle, and deck.gl trains and trails animated at the browser's
-frame rate. See `DECISIONS.md` for the reasoning behind non-obvious choices.
+Milestone 6 — search, category/delay filters, a per-train detail panel with predicted stop times,
+camera follow, and a mobile bottom-sheet layout. See `DECISIONS.md` for the reasoning behind
+non-obvious choices.
 
 ## Quick start
 
@@ -63,6 +63,15 @@ MOCK_REALTIME=true
 
 `DEMO_TIME` sets the Brussels local time at startup and then runs in real time. Train markers are
 lifted by the sampled terrain height, and the footer always says that positions are estimated.
+
+## Using the map
+
+- **Search** matches the train label, headsign and the current/next station.
+- **Category** chips filter by route type (IC, S, L, P in the fixture feed) and **delay** chips split
+  on-time from delayed trains. The selected train stays visible even when a filter hides it.
+- Click a train marker or a list row to open the detail panel with the predicted arrival/departure
+  per stop and the delay against the timetable.
+- **Follow** keeps the camera on the selected train; dragging the map turns follow off.
 
 ## Layout
 

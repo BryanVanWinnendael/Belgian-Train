@@ -102,3 +102,23 @@ Non-obvious choices made while building this app, and why.
   the DEM 60 times a second.
 - **Trails draw with `depthCompare: 'always'`.** A trail lies exactly on the ground, so terrain depth
   would z-fight it. Trains still use normal depth so buildings can occlude them at street level.
+
+## M6 — Search, detail, follow
+
+- **Search and filters run in the browser.** The live train list is a few hundred items at most, so
+  filtering locally is instant and keeps the WebSocket as the only state channel. There is no server
+  query API to keep in sync.
+- **The selected train is always drawn, even when filtered out.** Otherwise opening a detail panel
+  and then narrowing a filter would leave a highlighted panel for an invisible train.
+- **`/api/trains/:tripId` tries today's service date first, then yesterday's.** A trip that runs past
+  `24:00:00` belongs to the previous service date. `Engine.detail` now returns `null` when the trip
+  is outside its running window, which is what makes the 404 "not currently running" branch real
+  instead of a fallback schedule view.
+- **Detail times are converted from GTFS-relative seconds with the trip's service date.** The API
+  sends both, so the browser does not have to guess which date an after-midnight trip belongs to.
+- **Follow is a per-frame `setCenter`, not a camera animation.** Repeating `easeTo` would cancel the
+  select animation and fight user gestures; one `setCenter` per frame tracks the interpolated
+  position smoothly and stops on the map's `dragstart`.
+- **On mobile the list and detail are bottom sheets, and the map gets bottom padding.** Without
+  padding the train is centred *behind* the sheet. The SNCB attribution stays in a strip below the
+  sheets and the MapLibre attribution control is offset above them, so both remain readable.

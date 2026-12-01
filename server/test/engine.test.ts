@@ -78,5 +78,11 @@ describe('schedule-only position engine', () => {
     const detail = engine.detail('IC3033', '2026-06-16', epoch('2026-06-16', '08:15:00'));
     expect(detail?.stops).toHaveLength(3);
     expect(detail?.stops[1]).toMatchObject({ stopId: 'BRN', name: 'Brussel-Noord/Nord' });
+    expect(detail?.speedKmh).toBeGreaterThan(0);
+  });
+
+  it('returns no detail once the trip has finished', async () => {
+    const { engine } = await makeEngine();
+    expect(engine.detail('IC3033', '2026-06-16', epoch('2026-06-16', '09:00:00'))).toBeNull();
   });
 });

@@ -45,6 +45,8 @@ export interface LiveOptions {
   maxSpeedKmh: number;
   /** How much of the travelled segment stays visible behind a train, in metres. */
   trailLengthM: number;
+  /** Called when a train marker is clicked, or with null when empty space is clicked. */
+  onTrainClick?: (id: string | null) => void;
 }
 
 const COLORS: Record<'onTime' | 'slight' | 'late' | 'veryLate' | 'cancelled', Rgba> = {
@@ -96,7 +98,11 @@ export class LiveTrains {
   }
 
   attach(): void {
-    this.overlay = new MapLibreOverlay({ interleaved: true, layers: [] });
+    this.overlay = new MapLibreOverlay({
+      interleaved: true,
+      layers: [],
+      onClick: (info) => this.options.onTrainClick?.((info.object as TrainDatum | undefined)?.id ?? null),
+    });
     this.map.addControl(this.overlay);
     requestAnimationFrame(this.frame);
   }
@@ -125,8 +131,28 @@ export class LiveTrains {
     return this.visibleTrains().length;
   }
 
+  /** Every train, filtered or not, for the searchable list. */
+  list(): TrainView[] {
+    return [...this.trains.values()];
+  }
+
+  get(id: string): TrainView | undefined {
+    return this.trains.get(id);
+  }
+
   get modeLabel(): FeedMode {
     return this.mode;
+  }
+
+  /** Centres the camera on a train's latest interpolated position. */
+  flyTo(id: string): void {
+    const position = this.latest.get(id);
+    if (!position) return;
+    this.map.easeTo({
+      center: [position.lon, position.lat],
+      zoom: Math.max(this.map.getZoom(), 11),
+      duration: 900,
+    });
   }
 
   private now(): number {
@@ -135,7 +161,9 @@ export class LiveTrains {
 
   private visibleTrains(): TrainView[] {
     const list = [...this.trains.values()];
-    return this.filter ? list.filter((train) => this.filter!(train)) : list;
+    if (!this.filter) return list;
+    // Keep the selected train on the map even if a filter would hide it.
+    return list.filter((train) => train.id === this.selectedId || this.filter!(train));
   }
 
   private ensureGeometry(segment: TrainSegment): void {
@@ -177,7 +205,7 @@ export class LiveTrains {
       points.push({
         id: train.id,
         label: train.label,
-        position: [position.point.lon, position.point.lat, z + 12],
+        position: [position.point.lon, position.point.lat, z + 25],
         color,
         approximate,
       });
@@ -209,17 +237,25 @@ export class LiveTrains {
         currentTime: 0,
         trailLength: this.options.trailLengthM,
         fadeTrail: true,
-        widthMinPixels: 3,
-        opacity: 0.75,
+        widthMinPixels: 4,
+        opacity: 0.85,
         rounded: true,
         parameters: { depthCompare: 'always' },
+      }),
+      new ScatterplotLayer<TrainDatum>({
+        id: 'train-halos',
+        data: points,
+        getPosition: (train) => train.position,
+        getFillColor: [8, 16, 30, 170],
+        getRadius: 9,
+        radiusUnits: 'pixels',
       }),
       new ScatterplotLayer<TrainDatum>({
         id: 'trains',
         data: points,
         getPosition: (train) => train.position,
         getFillColor: (train) => train.color,
-        getRadius: 5,
+        getRadius: 6,
         radiusUnits: 'pixels',
         stroked: true,
         getLineColor: (train) => (train.id === this.selectedId ? [255, 255, 255, 255] : [8, 16, 30, 220]),

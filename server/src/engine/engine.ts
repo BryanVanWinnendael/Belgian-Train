@@ -158,13 +158,14 @@ export class Engine {
     };
   }
 
-  /** Full station list with predicted times for the detail panel (M3 adds real predictions). */
+  /** Full station list with predicted times for the detail panel, or null when the trip is not running. */
   detail(tripId: string, serviceDate: string, nowMs: number) {
     const schedule = this.getSchedule();
     const trip = schedule.tripsById.get(tripId);
     if (!trip) return null;
     const prediction = this.predict(trip, serviceDate);
-    const view = this.viewFor(trip, serviceDate, nowMs) ?? this.baseView(trip, serviceDate, prediction, nowMs);
+    const view = this.viewFor(trip, serviceDate, nowMs);
+    if (!view) return null;
     return {
       ...view,
       stops: trip.stops.map((stop, index) => {
