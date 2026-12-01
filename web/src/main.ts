@@ -94,6 +94,7 @@ let detailId: string | null = null;
 let detailRequest = 0;
 let followId: string | null = null;
 let knownCategories = '';
+let lastListHtml = '';
 
 function stationName(id: string | null): string {
   return (id && live?.stations.get(id)?.name) || id || '';
@@ -160,7 +161,7 @@ function renderList(): void {
   if (!live) return;
   const trains = live.list().sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   const visible = trains.filter(matches);
-  trainList.innerHTML = visible
+  const html = visible
     .map(
       (train) => `<li>
       <button class="train${train.id === detailId ? ' is-selected' : ''}" type="button" data-id="${train.id}">
@@ -173,6 +174,12 @@ function renderList(): void {
     </li>`,
     )
     .join('');
+  // Only touch the DOM when something changed: replacing the list every tick would
+  // flicker, steal focus and make rows impossible to click reliably.
+  if (html !== lastListHtml) {
+    trainList.innerHTML = html;
+    lastListHtml = html;
+  }
   emptyNote.hidden = visible.length > 0;
 }
 

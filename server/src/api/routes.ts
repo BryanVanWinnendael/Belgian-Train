@@ -19,10 +19,17 @@ export interface RouteDeps {
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { config, store, engine, geometry, mode, now, realtimeStatus } = deps;
 
-  app.get('/api/stations', async () => [...store.schedule.stations.values()]);
+  app.get('/api/stations', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=3600');
+    return [...store.schedule.stations.values()];
+  });
 
-  app.get('/api/geometry/:from/:to', async (request) => {
+  app.get('/api/geometry/:from/:to', async (request, reply) => {
     const { from, to } = request.params as { from: string; to: string };
+    if (!store.schedule.stations.has(from) || !store.schedule.stations.has(to)) {
+      return reply.code(404).send({ error: 'Unknown station' });
+    }
+    reply.header('Cache-Control', 'public, max-age=86400');
     const result = geometry.get(from, to);
     return {
       id: result.id,
@@ -47,7 +54,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return reply.code(404).send({ error: 'Trip is not currently running' });
   });
 
-  app.get('/api/health', async (): Promise<Health> => {
+  app.get('/api/health', async (_request, reply): Promise<Health> => {
+    reply.header('Cache-Control', 'no-store');
     const staticState = store.status;
     return {
       mode: mode(),
@@ -63,14 +71,17 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     };
   });
 
-  app.get('/api/config', async () => ({
-    mode: mode(),
-    mapStyleUrl: config.mapStyleUrl,
-    terrainTilesUrl: config.terrainTilesUrl,
-    terrainExaggeration: config.terrainExaggeration,
-    attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
-    maxSpeedKmh: config.maxSpeedKmh,
-    clockOffsetMs: 0, // the browser derives this from serverNowMs
-    wsUrl: '/ws',
-  }));
+  app.get('/api/config', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=60');
+    return {
+      mode: mode(),
+      mapStyleUrl: config.mapStyleUrl,
+      terrainTilesUrl: config.terrainTilesUrl,
+      terrainExaggeration: config.terrainExaggeration,
+      attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
+      maxSpeedKmh: config.maxSpeedKmh,
+      clockOffsetMs: 0, // the browser derives this from serverNowMs
+      wsUrl: '/ws',
+    };
+  });
 }

@@ -122,3 +122,39 @@ Non-obvious choices made while building this app, and why.
 - **On mobile the list and detail are bottom sheets, and the map gets bottom padding.** Without
   padding the train is centred *behind* the sheet. The SNCB attribution stays in a strip below the
   sheets and the MapLibre attribution control is offset above them, so both remain readable.
+
+## M7 — Packaging and hardening
+
+- **The production server also serves the built SPA.** One process and one port keeps deployment
+  simple; unknown non-API GETs fall back to `index.html`. In development Vite serves the bundle and
+  proxies `/api` and `/ws` instead.
+- **`.env` is loaded by the server CLI only.** `process.loadEnvFile` runs in the `index.js` entry
+  point, not in `buildServer`, so tests keep passing explicit environments and never read a
+  developer's local `.env`.
+- **New WebSocket clients get a non-mutating snapshot.** `Engine.snapshot()` computes views without
+  touching the diff baseline; the old path called `tick()` per connection, which could swallow the
+  next broadcast. Diffs stay on their own one-second timer.
+- **WebSocket liveness uses ping/pong and bounded backpressure.** A half-open TCP connection is
+  terminated after a missed heartbeat, and a client with more than 1 MB buffered is skipped for that
+  tick instead of growing the server's memory. Inbound payloads are capped at 4 KiB; the protocol is
+  server-to-client only.
+- **The train list only touches the DOM when its HTML changes.** Re-rendering every 500 ms worked
+  visually but detached rows under the mouse, made them impossible to click reliably and would steal
+  focus. The Playwright test caught this; the fix caches the last rendered HTML.
+- **E2E servers use dedicated ports and always start fresh.** `reuseExistingServer: false` plus
+  `PORT=3101` / Vite `API_TARGET` avoids fighting a running dev session, and `DEMO_TIME=08:15` makes
+  the fixture feed deterministic.
+- **The ~2 MB JS bundle is accepted without code splitting.** MapLibre plus deck.gl is the app; a
+  lazy chunk would only move the wait. It is documented in the README rather than hidden behind a
+  raised warning limit.
+- **No rate limiting and no multi-instance support.** The app is read-only and public; the compute
+  that could be abused (geometry routing) is cached and limited to station pairs. Scaling out would
+  require shared state or a single poller, so the README states the limitation instead of pretending
+  it is cluster-ready.
+
+- **`npm audit --omit=dev` reports 14 vulnerabilities, all transitive through deck.gl.** The reachable ones
+  are `fflate@0.7.4` inside `@loaders.gl/compression` and `image-size@0.7.4` inside
+  `texture-compressor`; both are only invoked for compressed/texture assets we never load, and the
+  server's own top-level `fflate` is the patched 0.8.3. Fixing them requires moving to deck.gl 9.1+
+  (a breaking change) and is deferred; the README documents the finding. Re-run `npm audit` before a
+  public release in case a non-breaking patch appears.

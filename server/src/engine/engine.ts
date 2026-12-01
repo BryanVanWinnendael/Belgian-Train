@@ -55,14 +55,7 @@ export class Engine {
   ) {}
 
   tick(nowMs: number): Tick {
-    const views: TrainView[] = [];
-    for (const serviceDate of relevantServiceDates(nowMs)) {
-      for (const trip of this.getActiveTrips(serviceDate)) {
-        const view = this.viewFor(trip, serviceDate, nowMs);
-        if (view) views.push(view);
-      }
-    }
-    this.lastTrains = views;
+    const views = this.snapshot(nowMs);
     const byId = new Map(views.map((view) => [view.id, view]));
     // updatedMs changes on every tick; it is not a state change worth broadcasting.
     const key = (view: TrainView): string => JSON.stringify({ ...view, updatedMs: 0 });
@@ -71,6 +64,19 @@ export class Engine {
     this.previous.clear();
     for (const view of views) this.previous.set(view.id, key(view));
     return { trains: views, upsert, remove };
+  }
+
+  /** Current views without touching the diff baseline, for new socket clients. */
+  snapshot(nowMs: number): TrainView[] {
+    const views: TrainView[] = [];
+    for (const serviceDate of relevantServiceDates(nowMs)) {
+      for (const trip of this.getActiveTrips(serviceDate)) {
+        const view = this.viewFor(trip, serviceDate, nowMs);
+        if (view) views.push(view);
+      }
+    }
+    this.lastTrains = views;
+    return views;
   }
 
   get activeCount(): number {

@@ -1,7 +1,8 @@
 # Live 3D map of Belgian trains (SNCB/NMBS)
 
 Shows running SNCB/NMBS trains on an interactive 3D map. Positions and speeds are **estimated**
-from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
+from the timetable plus GTFS-Realtime delays — there is no public train GPS feed. The UI says so in
+the header, footer and detail panel.
 
 > **Licence check required before publishing:** SNCB's GTFS and GTFS-RT data are free but require a
 > signed licence agreement. The owner must read and accept the current licence terms on
@@ -10,83 +11,190 @@ from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
 
 ## Status
 
-Milestone 6 — search, category/delay filters, a per-train detail panel with predicted stop times,
-camera follow, and a mobile bottom-sheet layout. See `DECISIONS.md` for the reasoning behind
-non-obvious choices.
+Milestone 7 — hardened and production-ready. All seven milestones are implemented: static GTFS
+ingest, the schedule/delay position engine, GTFS-RT + mock mode, rail-following geometry, the 3D
+map, search/detail/follow, Docker packaging and end-to-end tests. Decisions that are not obvious
+from the code are in [`DECISIONS.md`](./DECISIONS.md).
 
 ## Quick start
 
 ```bash
 npm install
 npm run fixtures
-npm run check
-npm run dev
+cp .env.example .env      # PowerShell: Copy-Item .env.example .env
+npm run check             # type-check, lint, unit + integration tests
+npm run dev               # server on :3001, web on :5173
 ```
 
-`npm run check` runs type-check, lint and unit tests.
+The server loads `.env` automatically when started from the repo. For the tiny fixture feed, set:
+
+```dotenv
+GTFS_STATIC_PATH=fixtures/gtfs.zip
+MOCK_REALTIME=true
+DEMO_TIME=08:15
+```
+
+`DEMO_TIME` anchors the clock at 08:15 Brussels time on startup and then runs in real time, so the
+six fixture trips are visible. Without it, the fixture feed is almost always outside its few minutes
+of service.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Server + Vite dev server with HMR and `/api` + `/ws` proxy |
+| `npm run check` | Type-check, ESLint and Vitest (unit + server integration) |
+| `npm run test:e2e` | Playwright smoke tests on dedicated ports (3101/5174), desktop and mobile |
+| `npm run build` | Build shared, server and the static web bundle |
+| `npm run start -w @belgiantrain/server` | Run the built server; it also serves `web/dist` |
+| `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
+| `npm run rail-graph -- fixtures/rail.osm data/rail-graph.json` | Build the OSM rail graph |
+| `npm run fixtures` | Rebuild `fixtures/gtfs.zip` from `fixtures/gtfs/` |
+
+Playwright needs its browser once: `npx playwright install chromium`.
+
+## Architecture
+
+```
+SNCB static GTFS ─┐
+                  ├─> GTFS store (in memory) ─> position engine ─> REST + WebSocket ─> browser
+SNCB GTFS-RT   ───┘          │                       │                                  │
+(mock / live / schedule)     └─ service calendar     └─ rail geometry ──────────────────┘
+```
+
+- `shared/` — pure TypeScript: API types, GTFS time maths (including >24:00 and DST), geometry,
+  and the single `positionAt` interpolation used by server tests and the browser animation.
+- `server/` — Fastify. GTFS zip parsing, the in-memory store, GTFS-RT protobuf decoding, delay
+  propagation, the position engine, geometry (shapes → OSM graph → straight fallback), REST and a
+  WebSocket that sends a snapshot on connect and diffs once per second.
+- `web/` — Vite + MapLibre GL JS 6 + deck.gl 9 (interleaved). The browser only receives state
+  changes; positions, trails and camera follow are animated locally at the display refresh rate.
+- `fixtures/` — a hand-written 6-trip feed (including a 24:20 trip) and a synthetic OSM rail extract.
+- `data/` — downloaded feed cache, rail graph and route cache (gitignored).
+
+The WebSocket payloads are small: a snapshot on connect and then only changed trains. The client
+derives its clock offset from `serverNowMs`, so a slow browser clock does not move trains.
+
+## Map
+
+OpenFreeMap's Liberty style, a Terrarium DEM for terrain, MapLibre sky and extruded buildings.
+Trains are lifted by sampled terrain height. Globe is the default projection; one button switches to
+Mercator. The MapLibre worker needs `optimizeDeps.exclude: ['maplibre-gl']` in Vite; without it the
+dev worker fails to load (see `DECISIONS.md`).
+
+## Using the map
+
+- **Search** matches the train label, headsign and current/next station.
+- **Category** and **delay** chips filter the list. The selected train stays on the map even when a
+  filter would hide it.
+- Click a marker or a row for predicted arrival/departure per stop, the delay against the timetable,
+  and a note when the route is an approximate straight line.
+- **Follow** keeps the camera on the selected train; dragging the map turns follow off.
 
 ## Rail geometry (optional but recommended)
 
-Without a rail graph the server still works: it cuts trips from shapes.txt and falls back to
-straight lines (flagged approximate in the UI). To route trips that have no shape, build the graph
-from an OpenStreetMap extract:
+Without a rail graph the server still works: it cuts trips from `shapes.txt` and falls back to
+straight lines flagged `approximate`. To route trips that have no shape, build the graph from an
+OpenStreetMap extract:
 
 ```bash
 # fixture extract, enough for the demo feed
 npm run rail-graph -- fixtures/rail.osm data/rail-graph.json
 
-# real Belgium extract (Overpass JSON or OSM XML)
+# real Belgium extract (OSM XML or Overpass JSON)
 npm run rail-graph -- --in belgium.osm --out data/rail-graph.json
-# or fetch the Belgium bbox from Overpass
 npm run rail-graph -- --url https://overpass-api.de/api/interpreter --out data/rail-graph.json
 ```
 
-PBF is not read in-process; convert it first with
-`osmium cat belgium.osm.pbf -o belgium.osm`. The graph is written to `data/rail-graph.json` and is
-gitignored. Routes are computed lazily per stop pair and cached in `data/rail-routes.json`.
-
-## Map
-
-The map uses [OpenFreeMap](https://openfreemap.org) Liberty tiles, a Terrarium DEM for 3D terrain,
-and MapLibre's sky and building layers. Trains and trails are drawn with deck.gl interleaved into
-MapLibre's WebGL context. Globe is the default projection; the button toggles to Mercator.
-
-The fixture feed only covers a few minutes of the morning. To see moving trains during development,
-anchor the clock near a departure:
-
-```bash
-# server/.env or the shell before `npm run dev`
-DEMO_TIME=08:15
-GTFS_STATIC_PATH=fixtures/gtfs.zip
-MOCK_REALTIME=true
-```
-
-`DEMO_TIME` sets the Brussels local time at startup and then runs in real time. Train markers are
-lifted by the sampled terrain height, and the footer always says that positions are estimated.
-
-## Using the map
-
-- **Search** matches the train label, headsign and the current/next station.
-- **Category** chips filter by route type (IC, S, L, P in the fixture feed) and **delay** chips split
-  on-time from delayed trains. The selected train stays visible even when a filter hides it.
-- Click a train marker or a list row to open the detail panel with the predicted arrival/departure
-  per stop and the delay against the timetable.
-- **Follow** keeps the camera on the selected train; dragging the map turns follow off.
-
-## Layout
-
-- `shared/` — types, GTFS time conversion, geometry and the position interpolation used on both sides.
-- `server/` — Fastify + WebSocket, GTFS ingest, delay propagation, position engine.
-- `web/` — Vite app with MapLibre GL JS and deck.gl.
-- `fixtures/` — tiny hand-made GTFS feed and generated zip.
-- `data/` — downloaded feeds and caches (gitignored).
+PBF is not read in-process; convert it first with `osmium cat belgium.osm.pbf -o belgium.osm`.
+Routes are computed lazily per stop pair and cached in `data/rail-routes.json`. Only routable
+`railway=*` lines are used; yards, sidings, spurs and abandoned lines are excluded.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. All settings are documented there. At minimum, set
-`GTFS_STATIC_PATH=fixtures/gtfs.zip` and `MOCK_REALTIME=true` to run without SNCB access.
+Copy `.env.example` to `.env`; every variable is documented there. The important groups:
+
+- **SNCB access** — `SNCB_GTFS_STATIC_URL`, `SNCB_GTFS_RT_TRIP_UPDATES_URL`, `SNCB_API_KEY`.
+  The key is sent only as the `Ocp-Apim-Subscription-Key` header from the server. `GTFS_STATIC_PATH`
+  takes precedence over the download URL.
+- **Modes** — with no real-time URL the server runs `schedule-only`; `MOCK_REALTIME=true` generates
+  deterministic mock delays and cancellations so the app is fully demoable without a key.
+- **Clock** — `DEMO_TIME` is dev-only; leave it empty in production.
+- **Map / engine / geometry** — style URL, Terrarium template, exaggeration, speed cap, snap
+  distance, pre-departure window.
+
+### Known unknowns
+
+The SNCB download URLs and GTFS-RT field layout are **not published as stable contracts in this
+repo**. They are configuration, not assumptions:
+
+- If the real endpoints differ, change the two URL variables; no code changes are needed.
+- The GTFS-RT decoder reads standard `tripUpdate.trip.tripId` and `stopTimeUpdate` fields
+  (protobuf camelCase). A feed with only `vehiclePositions`, or with a non-standard delay field,
+  would need an adapter in `server/src/realtime/`.
+- `SNCB_DATASET_DATE` can pin the attribution date; otherwise it comes from the feed (`feed_info`
+  or the zip name/version).
+- No API key is exposed to the browser: the web bundle only calls same-origin `/api` and `/ws`.
+
+## Production
+
+The server serves `web/dist` itself when it exists, so one process and one port are enough.
+
+```bash
+npm run build
+PORT=3001 GTFS_STATIC_PATH=/data/gtfs.zip MOCK_REALTIME=true node server/dist/index.js
+```
+
+Docker:
+
+```bash
+docker build -t belgian-train-map .
+docker run --rm -p 3001:3001 \
+  -e GTFS_STATIC_PATH=fixtures/gtfs.zip \
+  -e MOCK_REALTIME=true \
+  -e DEMO_TIME=08:15 \
+  belgian-train-map
+# http://localhost:3001
+```
+
+With real data, mount or bake in the feed and set the SNCB variables. `data/` must be writable for
+the route cache. The image has a health check on `/api/health`.
+
+Caching: stations 1 h, geometry 24 h, config 60 s, health `no-store`. Security headers are minimal
+(`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
+map pulls tiles from `tiles.openfreemap.org` and `s3.amazonaws.com`.
+
+## Scale and limits
+
+This is a single-process, in-memory design chosen for a public map with a few hundred trains.
+
+- State is one GTFS feed plus derived train views; a full Belgian feed is a few tens of MB in memory.
+- WebSocket work is one diff per second, only when something changed, and only to connected clients.
+  Per-client backpressure is bounded (a client that stops reading is skipped, then terminated after
+  a missed heartbeat), which keeps one slow consumer from growing server memory.
+- Geometry is computed lazily and cached per stop pair; cold routing of many pairs is CPU work, so
+  pre-building `data/rail-graph.json` and warming it at deploy time is recommended.
+- Measured locally with the fixture feed: 50 clients connect in ~0.25 s, snapshot p95 ~220 ms,
+  ~0.5 KiB per client for the initial snapshot. Re-run `npm run load-test -- 200 10` against your
+  deployment for a realistic number; the result depends on feed size and machine.
+- The browser bundle is ~2 MB (~550 KiB gzip), dominated by MapLibre + deck.gl.
+- No horizontal scaling: two server instances would each poll the feed and keep their own store.
+  Use one instance or add shared state before scaling out.
+
+## Tests
+
+- Unit: GTFS times over 24 h and 2026 DST dates, calendar exceptions, delay propagation
+  (`SKIPPED`, `CANCELED`, `NO_DATA`, time-vs-delay, sanity), interpolation/bearing/speed cap,
+  midnight/dwell, OSM parsing, graph snapping/shortest path/fallback order.
+- Integration: real Fastify server with the fixture feed — REST, WebSocket snapshot and diff.
+- E2E: Playwright desktop and mobile — map/style load, live list, search, detail panel, follow,
+  projection toggle, mobile sheet/attribution layout.
+
+`npm run check` does not launch a browser; `npm run test:e2e` does.
 
 ## Data attribution
 
-The real-time feed is published under CC-BY-4.0. The UI footer shows:
-`Source: SNCB/NMBS - Open Data - <dataset date>` and states that positions are estimated.
+The real-time feed is published under CC-BY-4.0. The UI footer shows
+`Source: SNCB/NMBS - Open Data - <dataset date>` plus a statement that positions and speeds are
+estimated. Map data: OpenFreeMap / OpenMapTiles / OpenStreetMap, shown by MapLibre's attribution
+control. Keep both visible if you fork this project.

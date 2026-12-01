@@ -19,5 +19,5 @@
       "@belgiantrain/shared": ["./shared/src/index.ts"]
     }
   },
-  "include": ["shared/src/**/*.ts", "server/src/**/*.ts", "server/test/**/*.ts", "web/src/**/*.ts", "scripts/**/*.ts", "*.ts"]
+  "include": ["shared/src/**/*.ts", "server/src/**/*.ts", "server/test/**/*.ts", "web/src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts", "*.ts"]
 }

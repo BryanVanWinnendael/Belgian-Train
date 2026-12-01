@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite';
 
+const apiTarget = process.env.API_TARGET ?? 'http://127.0.0.1:3001';
+
 export default defineConfig({
   resolve: {
     alias: { '@belgiantrain/shared': new URL('../shared/src/index.ts', import.meta.url).pathname },
@@ -9,8 +11,8 @@ export default defineConfig({
   worker: { format: 'es' },
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:3001',
-      '/ws': { target: 'ws://127.0.0.1:3001', ws: true },
+      '/api': apiTarget,
+      '/ws': { target: apiTarget.replace(/^http/, 'ws'), ws: true },
     },
   },
   build: { target: 'es2022' },
