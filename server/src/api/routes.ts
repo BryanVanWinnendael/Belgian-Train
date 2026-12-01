@@ -68,6 +68,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     terrainTilesUrl: config.terrainTilesUrl,
     terrainExaggeration: config.terrainExaggeration,
     attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
+    maxSpeedKmh: config.maxSpeedKmh,
     clockOffsetMs: 0, // the browser derives this from serverNowMs
     wsUrl: '/ws',
   }));

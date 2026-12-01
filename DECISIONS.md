@@ -75,3 +75,30 @@ Non-obvious choices made while building this app, and why.
   `(shape, from, to)` key if a feed used genuinely different alignments for the same pair.
 - **PBF is not parsed in-process.** The build script accepts OSM XML and Overpass JSON and prints an
   `osmium cat` instruction for `.osm.pbf`, which avoids adding a native/protobuf OSM dependency.
+
+## M5 — 3D map and animation
+
+- **deck.gl is interleaved with MapLibre, not layered above it.** `MapLibreOverlay` from
+  `@deck.gl/maplibre` shares MapLibre's WebGL2 context, so trains and trails get correct terrain
+  depth and the camera stays in sync. A separate deck canvas would drift under globe projection.
+- **`optimizeDeps.exclude: ['maplibre-gl']` and `worker: { format: 'es' }` are required in Vite.**
+  MapLibre v6 resolves its worker from `import.meta.url`; pre-bundling rewrites that path and the
+  worker fails to load. This is a dev-mode concern only but it breaks the map completely, so it is
+  pinned in `web/vite.config.ts`.
+- **The terrain source uses `tiles: [...]`, not `url`.** The configured Terrarium endpoint is a
+  `{z}/{x}/{y}` template, not a TileJSON document, and `encoding: 'terrarium'` must be declared
+  because the tiles are not Mapbox Terrain-RGB.
+- **Projection is applied on `style.load`, not at construction.** Calling `setProjection` before the
+  style exists is a no-op; the toggle and the initial state both wait for the style. Globe is the
+  default, Mercator is one click away.
+- **One `TripsLayer` draws every trail.** Each trail's cumulative distances are shifted so the
+  train's current position is time `0`, and `currentTime` stays `0`. That gives per-train fade-in
+  trails without one layer per train, which keeps the layer count constant at 60 fps.
+- **Positions animate locally from segment timing.** The server sends segment `depMs`/`arrMs` and the
+  shared `positionAt`; the browser uses a clock offset from `serverNowMs` and interpolates every
+  frame. No position payload per frame and no interpolation drift between server and client.
+- **DEM elevation is sampled at most four times per second per train.** `queryTerrainElevation` is
+  cheap but not free; caching by train id and 250 ms keeps markers on the terrain without sampling
+  the DEM 60 times a second.
+- **Trails draw with `depthCompare: 'always'`.** A trail lies exactly on the ground, so terrain depth
+  would z-fight it. Trains still use normal depth so buildings can occlude them at street level.

@@ -10,11 +10,11 @@ from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
 
 ## Status
 
-Milestone 4 — rail-following geometry. Trip segments use shapes.txt when available, otherwise a
-lazily computed OSM rail route, and only then a straight line flagged as approximate. See
-`DECISIONS.md` for the reasoning behind non-obvious choices.
+Milestone 5 — 3D map. MapLibre GL JS with OpenFreeMap's Liberty style, Terrarium terrain, sky and
+extruded buildings, globe/mercator toggle, and deck.gl trains and trails animated at the browser's
+frame rate. See `DECISIONS.md` for the reasoning behind non-obvious choices.
 
-## Quick start (milestone 1)
+## Quick start
 
 ```bash
 npm install
@@ -44,6 +44,25 @@ npm run rail-graph -- --url https://overpass-api.de/api/interpreter --out data/r
 PBF is not read in-process; convert it first with
 `osmium cat belgium.osm.pbf -o belgium.osm`. The graph is written to `data/rail-graph.json` and is
 gitignored. Routes are computed lazily per stop pair and cached in `data/rail-routes.json`.
+
+## Map
+
+The map uses [OpenFreeMap](https://openfreemap.org) Liberty tiles, a Terrarium DEM for 3D terrain,
+and MapLibre's sky and building layers. Trains and trails are drawn with deck.gl interleaved into
+MapLibre's WebGL context. Globe is the default projection; the button toggles to Mercator.
+
+The fixture feed only covers a few minutes of the morning. To see moving trains during development,
+anchor the clock near a departure:
+
+```bash
+# server/.env or the shell before `npm run dev`
+DEMO_TIME=08:15
+GTFS_STATIC_PATH=fixtures/gtfs.zip
+MOCK_REALTIME=true
+```
+
+`DEMO_TIME` sets the Brussels local time at startup and then runs in real time. Train markers are
+lifted by the sampled terrain height, and the footer always says that positions are estimated.
 
 ## Layout
 

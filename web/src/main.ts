@@ -1,126 +1,129 @@
-import { positionAt, type SegmentGeometry, type ServerMessage, type Station, type TrainView } from '@belgiantrain/shared';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
+import type { Health, ServerMessage } from '@belgiantrain/shared';
+import { api, type AppConfig } from './api.js';
+import { createMap, setProjection, TerrainElevation, type ProjectionMode } from './map.js';
+import { LiveTrains } from './trains.js';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
   <header class="topbar">
-    <strong>Live Belgian Trains</strong>
-    <span id="freshness"></span>
-    <span id="status">connecting…</span>
+    <div class="brand">
+      <span class="brand-title">Live Belgian Trains</span>
+      <span class="brand-sub">estimated positions · not GPS</span>
+    </div>
+    <div class="controls">
+      <span id="mode" class="pill">connecting…</span>
+      <span id="freshness" class="pill">…</span>
+      <span id="count" class="pill">…</span>
+      <button id="projection" class="button" type="button">Globe view</button>
+    </div>
   </header>
-  <div class="debug-map"><svg id="map" viewBox="0 0 1000 760" preserveAspectRatio="xMidYMid meet"></svg></div>`;
-const svg = document.querySelector<SVGSVGElement>('#map')!;
-const status = document.querySelector<HTMLSpanElement>('#status')!;
-const freshness = document.querySelector<HTMLSpanElement>('#freshness')!;
+  <div id="map" class="map"></div>
+  <footer class="footer">
+    <span id="attribution">Source: SNCB/NMBS - Open Data</span>
+    <span class="estimate">Positions and speeds are estimated from the timetable plus real-time delays.</span>
+  </footer>
+  <div id="loading" class="loading">Loading map…</div>`;
 
-const BOUNDS = { minLon: 2.5, maxLon: 6.5, minLat: 49.4, maxLat: 51.7 };
-const project = (lon: number, lat: number): [number, number] => [
-  ((lon - BOUNDS.minLon) / (BOUNDS.maxLon - BOUNDS.minLon)) * 1000,
-  ((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 760,
-];
+const loading = document.querySelector<HTMLDivElement>('#loading')!;
+const modePill = document.querySelector<HTMLSpanElement>('#mode')!;
+const freshnessPill = document.querySelector<HTMLSpanElement>('#freshness')!;
+const countPill = document.querySelector<HTMLSpanElement>('#count')!;
+const attribution = document.querySelector<HTMLSpanElement>('#attribution')!;
+const projectionButton = document.querySelector<HTMLButtonElement>('#projection')!;
 
-const trains = new Map<string, TrainView>();
-let stations = new Map<string, Station>();
-let clockOffsetMs = 0;
-const geometryCache = new Map<string, SegmentGeometry>();
+let config: AppConfig | null = null;
+let projection: ProjectionMode = 'globe';
 
-async function loadStations(): Promise<void> {
-  const response = await fetch('/api/stations');
-  const list = (await response.json()) as Station[];
-  stations = new Map(list.map((station) => [station.id, station]));
-  const layer = document.querySelector<SVGGElement>('#station-layer');
-  if (!layer) return;
-  layer.innerHTML = list
-    .map((station) => {
-      const [x, y] = project(station.lon, station.lat);
-      return `<circle cx="${x}" cy="${y}" r="4" fill="#8aa"/><text x="${x + 6}" y="${y - 6}" fill="#8aa" font-size="12">${escapeHtml(station.name)}</text>`;
-    })
-    .join('');
-}
+async function boot(): Promise<void> {
+  config = await api.config();
+  attribution.textContent = config.attribution;
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!);
-}
+  const map = createMap(document.querySelector<HTMLDivElement>('#map')!, {
+    styleUrl: config.mapStyleUrl,
+    terrainTilesUrl: config.terrainTilesUrl,
+    terrainExaggeration: config.terrainExaggeration,
+  });
+  map.once('style.load', () => setProjection(map, projection));
 
-svg.innerHTML = `
-  <rect width="1000" height="760" fill="#111a2e"/>
-  <g id="station-layer"></g>
-  <g id="train-layer"></g>`;
+  const live = new LiveTrains(map, new TerrainElevation(map), {
+    maxSpeedKmh: config.maxSpeedKmh,
+    trailLengthM: 4000,
+  });
 
-function render(): void {
-  const layer = document.querySelector<SVGGElement>('#train-layer')!;
-  const now = Date.now() + clockOffsetMs;
-  const circles: string[] = [];
-  for (const train of trains.values()) {
-    let point: { lon: number; lat: number } | null = null;
-    if (train.segment) {
-      const geometry = geometryCache.get(train.segment.geomId);
-      if (!geometry) {
-        // Positions first appear on the next frame while the geometry loads.
-        void fetch(`/api/geometry/${encodeURIComponent(train.segment.fromStopId)}/${encodeURIComponent(train.segment.toStopId)}`)
-          .then((response) => response.json() as Promise<SegmentGeometry>)
-          .then((result) => geometryCache.set(result.id, result))
-          .catch(() => undefined);
-      }
-      if (geometry) point = positionAt(train.segment, geometry, now)?.point ?? null;
-    } else if (train.atStopId) {
-      const station = stations.get(train.atStopId);
-      if (station) point = { lon: station.lon, lat: station.lat };
-    }
-    if (!point) continue;
-    const [x, y] = project(point.lon, point.lat);
-    const color = train.cancelled ? '#777' : train.delaySec >= 900 ? '#f44' : train.delaySec >= 300 ? '#fa3' : train.delaySec >= 60 ? '#fd3' : '#4cf';
-    circles.push(`<circle cx="${x}" cy="${y}" r="6" fill="${color}"><title>${escapeHtml(train.label)}</title></circle>`);
-  }
-  layer.innerHTML = circles.join('');
-  status.textContent = `${trains.size} trains · ${new Date(now).toLocaleTimeString()}`;
-  requestAnimationFrame(render);
-}
+  void api.stations().then((stations) => {
+    for (const station of stations) live.stations.set(station.id, station);
+  });
 
-function connect(): void {
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${protocol}//${location.host}/ws`);
-  socket.onmessage = (event) => {
-    const message = JSON.parse(event.data as string) as ServerMessage;
-    clockOffsetMs = message.serverNowMs - Date.now();
-    if (message.type === 'snapshot') {
-      trains.clear();
-      for (const train of message.trains) trains.set(train.id, train);
-      status.textContent = `${message.mode} · ${message.trains.length} trains`;
-    } else {
-      for (const id of message.remove) trains.delete(id);
-      for (const train of message.upsert) trains.set(train.id, train);
-    }
-  };
-  socket.onclose = () => {
-    status.textContent = 'disconnected — reconnecting…';
-    setTimeout(connect, 1000);
-  };
+  map.once('load', () => {
+    live.attach();
+    loading.remove();
+  });
+  map.on('error', (event) => {
+    if (!map.isStyleLoaded()) loading.textContent = `Map failed to load: ${event.error?.message ?? 'unknown error'}`;
+  });
+
+  projectionButton.addEventListener('click', () => {
+    projection = projection === 'globe' ? 'mercator' : 'globe';
+    projectionButton.textContent = projection === 'globe' ? 'Mercator view' : 'Globe view';
+    setProjection(map, projection);
+  });
+
+  setInterval(() => {
+    countPill.textContent = `${live.visibleCount} train${live.visibleCount === 1 ? '' : 's'}`;
+  }, 500);
+
+  void refreshHealth();
+  setInterval(() => void refreshHealth(), 10_000);
+
+  connect(live);
 }
 
 async function refreshHealth(): Promise<void> {
   try {
-    const health = (await (await fetch('/api/health')).json()) as {
-      mode: string;
-      realtime: { ageSec: number | null; stale: boolean };
-    };
+    const health = (await api.health()) as Health;
     if (health.mode === 'schedule-only') {
-      freshness.textContent = 'schedule only';
-      freshness.className = 'badge';
+      freshnessPill.textContent = 'schedule only';
+      freshnessPill.className = 'pill';
+    } else if (health.realtime.stale) {
+      freshnessPill.textContent = `real-time stale (${Math.round(health.realtime.ageSec ?? 0)}s)`;
+      freshnessPill.className = 'pill stale';
     } else {
-      freshness.textContent = health.realtime.stale
-        ? `real-time STALE (${Math.round(health.realtime.ageSec ?? 0)}s)`
-        : `real-time ${Math.round(health.realtime.ageSec ?? 0)}s ago`;
-      freshness.className = health.realtime.stale ? 'badge stale' : 'badge';
+      freshnessPill.textContent = `real-time ${Math.round(health.realtime.ageSec ?? 0)}s ago`;
+      freshnessPill.className = 'pill live';
     }
   } catch {
-    freshness.textContent = 'server unreachable';
-    freshness.className = 'badge stale';
+    freshnessPill.textContent = 'server unreachable';
+    freshnessPill.className = 'pill stale';
   }
 }
 
-void loadStations();
-connect();
-requestAnimationFrame(render);
-void refreshHealth();
-setInterval(() => void refreshHealth(), 5000);
+function connect(live: LiveTrains): void {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = config?.wsUrl ?? '/ws';
+  const socket = new WebSocket(`${protocol}//${location.host}${wsUrl}`);
+
+  socket.onopen = () => {
+    modePill.textContent = 'connected';
+  };
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data as string) as ServerMessage;
+    if (message.type === 'snapshot') {
+      live.setSnapshot({ mode: message.mode, trains: message.trains, nowMs: message.serverNowMs });
+    } else {
+      live.applyDiff(message);
+    }
+    modePill.textContent = live.modeLabel;
+    modePill.className = `pill mode-${live.modeLabel}`;
+  };
+  socket.onclose = () => {
+    modePill.textContent = 'disconnected — reconnecting…';
+    modePill.className = 'pill stale';
+    setTimeout(() => connect(live), 1500);
+  };
+}
+
+boot().catch((error: unknown) => {
+  loading.textContent = error instanceof Error ? error.message : String(error);
+});
