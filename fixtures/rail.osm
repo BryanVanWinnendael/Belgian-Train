@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="belgiantrain-fixture">
+  <!-- Synthetic rail extract used by tests and by the demo rail-graph build. -->
+  <node id="1" lat="50.8359" lon="4.3367"/>
+  <node id="2" lat="50.8600" lon="4.3600"/>
+  <node id="3" lat="50.9500" lon="4.3900"/>
+  <node id="4" lat="51.2172" lon="4.4210"/>
+  <way id="100">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <tag k="railway" v="rail"/>
+    <tag k="name" v="Brussel - Antwerpen"/>
+  </way>
+
+  <node id="5" lat="50.7500" lon="4.8000"/>
+  <node id="6" lat="50.6243" lon="5.5667"/>
+  <way id="101">
+    <nd ref="1"/>
+    <nd ref="5"/>
+    <nd ref="6"/>
+    <tag k="railway" v="rail"/>
+    <tag k="name" v="Brussel - Luik"/>
+  </way>
+
+  <node id="7" lat="50.9500" lon="4.0000"/>
+  <node id="8" lat="51.0198" lon="3.7095"/>
+  <way id="102">
+    <nd ref="1"/>
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <tag k="railway" v="rail"/>
+    <tag k="name" v="Brussel - Gent"/>
+  </way>
+
+  <!-- Not routable: abandoned line must be ignored. -->
+  <node id="9" lat="50.9000" lon="4.5000"/>
+  <node id="10" lat="50.9100" lon="4.5100"/>
+  <way id="103">
+    <nd ref="9"/>
+    <nd ref="10"/>
+    <tag k="railway" v="abandoned"/>
+  </way>
+</osm>

@@ -1,4 +1,7 @@
+import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { gtfsTimeToEpoch } from '@belgiantrain/shared';
 import { loadConfig } from '../src/config.js';
@@ -7,7 +10,11 @@ import { GeometryService } from '../src/geometry/service.js';
 import { parseGtfsZip, serviceActiveOn } from '../src/gtfs/parse.js';
 
 async function makeEngine() {
-  const config = loadConfig({ GTFS_STATIC_PATH: 'fixtures/gtfs.zip' });
+  // Isolated data dir: otherwise a locally built rail graph changes the fallback path.
+  const config = {
+    ...loadConfig({ GTFS_STATIC_PATH: 'fixtures/gtfs.zip' }),
+    dataDir: mkdtempSync(join(tmpdir(), 'belgiantrain-engine-')),
+  };
   const schedule = await parseGtfsZip(await readFile('fixtures/gtfs.zip'));
   const geometry = new GeometryService(config, () => schedule, () => undefined);
   return {

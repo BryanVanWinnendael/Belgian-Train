@@ -3,8 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22" },
-  "workspaces": ["shared", "server", "web"],
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
   "scripts": {
     "build": "npm run build -w @belgiantrain/shared && npm run build -w @belgiantrain/server && npm run build -w @belgiantrain/web",
     "check": "npm run typecheck && npm run lint && npm run test",
@@ -12,11 +18,13 @@
     "lint": "eslint .",
     "test": "vitest run",
     "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev -w @belgiantrain/server\" \"npm run dev -w @belgiantrain/web\"",
-    "fixtures": "node scripts/make-fixtures.mjs"
+    "fixtures": "node scripts/make-fixtures.mjs",
+    "rail-graph": "npm run build -w @belgiantrain/shared && tsx scripts/build-rail-graph.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
     "@types/node": "^22.19.0",
+    "@types/sax": "^1.2.7",
     "concurrently": "^9.2.1",
     "eslint": "^9.39.1",
     "fflate": "^0.8.2",

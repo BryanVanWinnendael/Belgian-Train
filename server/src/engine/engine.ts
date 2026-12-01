@@ -9,6 +9,8 @@ export interface PredStop {
   predArrSec: number;
   predDepSec: number;
   skipped: boolean;
+  /** Shape distance in metres, copied from GTFS so geometry can cut the shape at each stop. */
+  shapeDist: number | null;
 }
 
 export interface Prediction {
@@ -26,6 +28,7 @@ export function scheduledPrediction(trip: ParsedTrip): Prediction {
       predArrSec: stop.arrSec,
       predDepSec: stop.depSec,
       skipped: false,
+      shapeDist: stop.shapeDist,
     })),
     cancelled: false,
     delaySec: 0,
@@ -110,7 +113,13 @@ export class Engine {
       const depMs = toMs(stop.predDepSec);
       const arrMs = toMs(next.predArrSec);
       if (arrMs <= depMs) continue;
-      const geometry = this.geometry.get(stop.stopId, next.stopId, trip.shapeId);
+      const geometry = this.geometry.get(
+        stop.stopId,
+        next.stopId,
+        trip.shapeId,
+        stop.shapeDist,
+        next.shapeDist,
+      );
       const segment = {
         fromStopId: stop.stopId,
         toStopId: next.stopId,

@@ -1,0 +1,124 @@
+/**
+ * Builds data/rail-graph.json from an OpenStreetMap extract.
+ *
+ * Usage:
+ *   npm run rail-graph -- --in fixtures/rail.osm --out data/rail-graph.json
+ *   npm run rail-graph -- --url https://overpass-api.de/api/interpreter --out data/rail-graph.json
+ *
+ * Input can be an Overpass JSON response (out geom) or an OSM XML file. PBF is not parsed
+ * in-process: convert it first with `osmium cat belgium.osm.pbf -o belgium.osm`.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, extname, resolve } from 'node:path';
+import { parseGtfsZip } from '../server/src/gtfs/parse.js';
+import { parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
+import { graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
+
+interface Args {
+  input: string | null;
+  url: string | null;
+  out: string;
+  gtfs: string;
+  maxSnapM: number;
+}
+
+const BELGIUM_BBOX = '49.4,2.5,51.6,6.5';
+const OVERPASS_QUERY = `[out:json][timeout:180];way["railway"~"^(rail|light_rail|subway|tram|narrow_gauge|monorail)$"](${BELGIUM_BBOX});out geom;`;
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = {
+    input: 'fixtures/rail.osm',
+    url: null,
+    out: 'data/rail-graph.json',
+    gtfs: process.env.GTFS_STATIC_PATH ?? 'fixtures/gtfs.zip',
+    maxSnapM: 300,
+  };
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    const value = (): string => {
+      const next = argv[i + 1];
+      if (!next) throw new Error(`${arg} needs a value`);
+      i += 1;
+      return next;
+    };
+    if (arg === '--in') args.input = value();
+    else if (arg === '--url') {
+      args.url = value();
+      args.input = null;
+    } else if (arg === '--out') args.out = value();
+    else if (arg === '--gtfs') args.gtfs = value();
+    else if (arg === '--max-snap') args.maxSnapM = Number(value());
+    else if (arg === '--help' || arg === '-h') {
+      console.log('usage: build-rail-graph [--in file.osm|file.json] [--url overpass] [--out data/rail-graph.json] [--gtfs fixtures/gtfs.zip] [--max-snap 300]');
+      process.exit(0);
+    } else if (arg.startsWith('-')) {
+      throw new Error(`unknown argument: ${arg}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+  // npm drops flag-like tokens when forwarding to a script with `&&`, so also accept
+  // positional input/output: `npm run rail-graph -- fixtures/rail.osm data/rail-graph.json`.
+  if (positional[0]) args.input = positional[0];
+  if (positional[1]) args.out = positional[1];
+  args.out = resolve(args.out);
+  args.gtfs = resolve(args.gtfs);
+  if (args.input) args.input = resolve(args.input);
+  return args;
+}
+
+async function readWays(args: Args) {
+  if (args.url) {
+    const response = await fetch(args.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ data: OVERPASS_QUERY }).toString(),
+    });
+    if (!response.ok) throw new Error(`Overpass returned HTTP ${response.status} ${response.statusText}`);
+    return parseOverpassJson(await response.text());
+  }
+  if (!args.input) throw new Error('provide --in <file> or --url <overpass endpoint>');
+  const ext = extname(args.input).toLowerCase();
+  if (ext === '.pbf' || args.input.toLowerCase().endsWith('.osm.pbf')) {
+    throw new Error(
+      'PBF extracts are not parsed directly. Convert first, for example:\n' +
+        `  osmium cat ${args.input} -o rail.osm\n` +
+        'then rerun with --in rail.osm',
+    );
+  }
+  const text = readFileSync(args.input, 'utf8');
+  return ext === '.json' ? parseOverpassJson(text) : parseOsmXml(text);
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  const ways = await readWays(args);
+  if (ways.length === 0) throw new Error('no routable railway ways found in the input');
+
+  const { nodes, edges } = graphFromWays(ways);
+  console.log(`ways=${ways.length} nodes=${nodes.length} edges=${edges.length}`);
+
+  const graph: RailGraph = { nodes, edges, stations: {} };
+  if (args.gtfs) {
+    try {
+      const schedule = await parseGtfsZip(readFileSync(args.gtfs));
+      for (const station of schedule.stations.values()) {
+        const index = nearestNode(nodes, [station.lat, station.lon], args.maxSnapM);
+        if (index !== null) graph.stations[station.id] = index;
+      }
+      console.log(`snapped ${Object.keys(graph.stations).length}/${schedule.stations.size} stations within ${args.maxSnapM} m`);
+    } catch (error) {
+      console.warn(`no GTFS stations snapped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  mkdirSync(dirname(args.out), { recursive: true });
+  writeFileSync(args.out, JSON.stringify(graph));
+  console.log(`wrote ${args.out}`);
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});

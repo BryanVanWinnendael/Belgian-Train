@@ -10,9 +10,9 @@ from the timetable plus GTFS-Realtime delays — there is no train GPS feed.
 
 ## Status
 
-Milestone 3 — realtime delays (GTFS-RT protobuf + mock mode), propagation rules, cancellations,
-health/staleness, and a 2D debug view that colours trains by delay. See `DECISIONS.md` for the
-reasoning behind non-obvious choices.
+Milestone 4 — rail-following geometry. Trip segments use shapes.txt when available, otherwise a
+lazily computed OSM rail route, and only then a straight line flagged as approximate. See
+`DECISIONS.md` for the reasoning behind non-obvious choices.
 
 ## Quick start (milestone 1)
 
@@ -24,6 +24,26 @@ npm run dev
 ```
 
 `npm run check` runs type-check, lint and unit tests.
+
+## Rail geometry (optional but recommended)
+
+Without a rail graph the server still works: it cuts trips from shapes.txt and falls back to
+straight lines (flagged approximate in the UI). To route trips that have no shape, build the graph
+from an OpenStreetMap extract:
+
+```bash
+# fixture extract, enough for the demo feed
+npm run rail-graph -- fixtures/rail.osm data/rail-graph.json
+
+# real Belgium extract (Overpass JSON or OSM XML)
+npm run rail-graph -- --in belgium.osm --out data/rail-graph.json
+# or fetch the Belgium bbox from Overpass
+npm run rail-graph -- --url https://overpass-api.de/api/interpreter --out data/rail-graph.json
+```
+
+PBF is not read in-process; convert it first with
+`osmium cat belgium.osm.pbf -o belgium.osm`. The graph is written to `data/rail-graph.json` and is
+gitignored. Routes are computed lazily per stop pair and cached in `data/rail-routes.json`.
 
 ## Layout
 

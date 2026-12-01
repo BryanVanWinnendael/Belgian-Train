@@ -50,3 +50,28 @@ Non-obvious choices made while building this app, and why.
 - **Staleness threshold is `max(90 s, 3 × poll interval)`.** Failures use exponential backoff capped
   at two minutes; the last good feed stays in memory and in health output. In schedule-only mode
   staleness is not applicable and reported as `false`.
+
+## M4 — Rail-following geometry
+
+- **Preference order is shapes.txt → OSM rail graph → straight line.** The straight fallback is
+  always marked `approximate` on the segment and in `/api/geometry`, so the UI can say so instead of
+  pretending a straight line is a track. A shape with fewer than two points counts as missing.
+- **Shape cuts use `shape_dist_traveled` when the feed provides it.** Those values line up with the
+  `stop_times.shape_dist_traveled` used to cut at stops; mixing them with freshly measured geometry
+  would shift the cut. When the column is absent the cumulative distance is measured from the
+  coordinates. A stop pair whose shape distances run backwards is reversed, not rejected.
+- **The OSM graph is undirected and deduplicated by coordinate.** Adjacent ways share boundary
+  coordinates in OSM, so a 6-decimal key is enough to merge them and keeps the JSON compact. Only
+  `railway=rail|light_rail|subway|tram|narrow_gauge|monorail` is routable; `yard`, `siding`, `spur`
+  and disused/abandoned lines are excluded. Dijkstra uses a binary heap.
+- **OSM routing is lazy and persisted.** The server starts without `data/rail-graph.json`; the first
+  pair that needs a route computes it and writes all known pairs to `data/rail-routes.json`. This
+  keeps startup fast and means the graph file is a build artifact, not a runtime requirement.
+- **Stations snap to the nearest graph node within `MAX_SNAP_DISTANCE_M`.** The build script embeds
+  `stop_id → node` for GTFS stations, and the server re-snaps dynamically if a station is missing.
+  A station beyond the threshold falls through to the straight-line fallback.
+- **Geometry is cached per stop pair, not per shape.** Two trips between the same stops share one
+  cached cut. That is deliberate for this app (one rail alignment per pair); it would need a
+  `(shape, from, to)` key if a feed used genuinely different alignments for the same pair.
+- **PBF is not parsed in-process.** The build script accepts OSM XML and Overpass JSON and prints an
+  `osmium cat` instruction for `.osm.pbf`, which avoids adding a native/protobuf OSM dependency.

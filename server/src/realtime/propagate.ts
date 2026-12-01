@@ -22,6 +22,7 @@ export function applyTripUpdate(trip: ParsedTrip, update: TripUpdateInput, servi
         predArrSec: stop.arrSec,
         predDepSec: stop.depSec,
         skipped: false,
+        shapeDist: stop.shapeDist,
       })),
       cancelled: true,
       delaySec: 0,
@@ -83,7 +84,13 @@ export function applyTripUpdate(trip: ParsedTrip, update: TripUpdateInput, servi
     predArr = Math.max(predArr, previousDep); // times must not decrease along the trip
     predDep = Math.max(predDep, predArr); // departure not before arrival
     previousDep = predDep;
-    return { stopId: stop.stopId, predArrSec: predArr, predDepSec: predDep, skipped: skipped[i] === true };
+    return {
+      stopId: stop.stopId,
+      predArrSec: predArr,
+      predDepSec: predDep,
+      skipped: skipped[i] === true,
+      shapeDist: stop.shapeDist,
+    };
   });
 
   return { stops: predicted, cancelled: false, delaySec: firstDelay, delaysSec: delaysDep };
