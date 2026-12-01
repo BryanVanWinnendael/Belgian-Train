@@ -147,10 +147,29 @@ Non-obvious choices made while building this app, and why.
 - **The ~2 MB JS bundle is accepted without code splitting.** MapLibre plus deck.gl is the app; a
   lazy chunk would only move the wait. It is documented in the README rather than hidden behind a
   raised warning limit.
-- **No rate limiting and no multi-instance support.** The app is read-only and public; the compute
-  that could be abused (geometry routing) is cached and limited to station pairs. Scaling out would
-  require shared state or a single poller, so the README states the limitation instead of pretending
-  it is cluster-ready.
+- **Rail lines are served as GeoJSON from the backend.** `scripts/build-rail-graph` now also writes
+  `data/rail-lines.geojson` with per-way OSM tags (railway, usage, service, tunnel, bridge, layer,
+  maxspeed, electrified). The backend serves it at `/api/rail-lines`. Liberty's own rail layers are
+  hidden at runtime by id (any layer id containing "rail") so tracks are not drawn twice. Sidings and
+  yards are included in the line layer but only rendered prominently at high zoom via the casing/core
+  split.
+- **Basemap tuning is applied at runtime, not by forking the style.** `applyBasemapTuning` lowers
+  road/tunnel/bridge opacity and hides POI labels while keeping station and place labels. A "Rail
+  focus" toggle (on by default) and an optional dark mode are exposed in the header.
+- **OpenRailwayMap overlay is off by default** and uses `tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`
+  with a 256 px tile size; attribution is added through the source. A README warning covers the
+  unverified public tile server usage policy.
+- **Building heights use a hybrid pipeline.** Overture Maps (release 2026-11-18.0) is the quick win:
+  `scripts/extract-overture-buildings.py` pulls Belgium via DuckDB over S3 and writes GeoJSON with
+  `height`, `min_height`, and `height_src` (overture when a measured height exists, otherwise
+  estimated from floors × 3 m or an 8 m default). Official pipelines (Flanders GRB 3D, Wallonia
+  LiDAR/PICC, Brussels) are documented with local-file inputs because their downloads require
+  registration; vertical reference conversion (absolute elevation → above ground) is covered by a test.
+- **Building rendering supports both PMTiles and GeoJSON.** `addBuildingLayer` uses the `pmtiles`
+  protocol when the URL ends in `.pmtiles`, otherwise fetches GeoJSON. The backend serves both
+  `/api/buildings` (pmtiles) and `/api/buildings.geojson`.
+- **No tippecanoe binary is bundled.** Full-country tiling needs tippecanoe (`sudo apt install
+  tippecanoe` in WSL or a container); the GeoJSON path works for development and small areas.
 
 - **`npm audit --omit=dev` reports 14 vulnerabilities, all transitive through deck.gl.** The reachable ones
   are `fflate@0.7.4` inside `@loaders.gl/compression` and `image-size@0.7.4` inside

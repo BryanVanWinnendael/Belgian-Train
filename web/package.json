@@ -14,7 +14,8 @@
     "@deck.gl/layers": "^9.4.2",
     "@deck.gl/maplibre": "^9.4.2",
     "deck.gl": "^9.4.2",
-    "maplibre-gl": "^6.20.0"
+    "maplibre-gl": "^6.20.0",
+    "pmtiles": "^4.5.0"
   },
   "devDependencies": {
     "vite": "^7.1.12"

@@ -5,6 +5,10 @@ export interface AppConfig {
   mapStyleUrl: string;
   terrainTilesUrl: string;
   terrainExaggeration: number;
+  railLinesUrl: string;
+  buildingTilesUrl: string;
+  openRailwayMapStyle: string;
+  openRailwayMapTileSize: number;
   attribution: string;
   maxSpeedKmh: number;
   wsUrl: string;

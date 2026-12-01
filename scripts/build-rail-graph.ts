@@ -18,6 +18,7 @@ interface Args {
   input: string | null;
   url: string | null;
   out: string;
+  linesOut: string | null;
   gtfs: string;
   maxSnapM: number;
 }
@@ -30,6 +31,7 @@ function parseArgs(argv: string[]): Args {
     input: 'fixtures/rail.osm',
     url: null,
     out: 'data/rail-graph.json',
+    linesOut: 'data/rail-lines.geojson',
     gtfs: process.env.GTFS_STATIC_PATH ?? 'fixtures/gtfs.zip',
     maxSnapM: 300,
   };
@@ -47,6 +49,8 @@ function parseArgs(argv: string[]): Args {
       args.url = value();
       args.input = null;
     } else if (arg === '--out') args.out = value();
+    else if (arg === '--lines-out') args.linesOut = value();
+    else if (arg === '--no-lines') args.linesOut = null;
     else if (arg === '--gtfs') args.gtfs = value();
     else if (arg === '--max-snap') args.maxSnapM = Number(value());
     else if (arg === '--help' || arg === '-h') {
@@ -68,7 +72,7 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function readWays(args: Args) {
+async function readWays(args: Args, routableOnly = true) {
   if (args.url) {
     const response = await fetch(args.url, {
       method: 'POST',
@@ -76,7 +80,7 @@ async function readWays(args: Args) {
       body: new URLSearchParams({ data: OVERPASS_QUERY }).toString(),
     });
     if (!response.ok) throw new Error(`Overpass returned HTTP ${response.status} ${response.statusText}`);
-    return parseOverpassJson(await response.text());
+    return parseOverpassJson(await response.text(), { routableOnly });
   }
   if (!args.input) throw new Error('provide --in <file> or --url <overpass endpoint>');
   const ext = extname(args.input).toLowerCase();
@@ -88,7 +92,7 @@ async function readWays(args: Args) {
     );
   }
   const text = readFileSync(args.input, 'utf8');
-  return ext === '.json' ? parseOverpassJson(text) : parseOsmXml(text);
+  return ext === '.json' ? parseOverpassJson(text, { routableOnly }) : parseOsmXml(text, { routableOnly });
 }
 
 async function main(): Promise<void> {
@@ -98,6 +102,33 @@ async function main(): Promise<void> {
 
   const { nodes, edges } = graphFromWays(ways);
   console.log(`ways=${ways.length} nodes=${nodes.length} edges=${edges.length}`);
+
+  // Export all rail lines (including sidings/yards) as GeoJSON for the map layer.
+  if (args.linesOut) {
+    const allWays = await readWays(args, false);
+    const features = allWays.map((way) => ({
+      type: 'Feature' as const,
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: way.coords.map(([lat, lon]) => [lon, lat]),
+      },
+      properties: {
+        railway: way.tags.railway ?? null,
+        usage: way.tags.usage ?? null,
+        service: way.tags.service ?? null,
+        tunnel: way.tags.tunnel ?? null,
+        bridge: way.tags.bridge ?? null,
+        layer: way.tags.layer ?? null,
+        maxspeed: way.tags.maxspeed ?? null,
+        electrified: way.tags.electrified ?? null,
+      },
+    }));
+    const geojson = { type: 'FeatureCollection', features };
+    mkdirSync(dirname(resolve(args.linesOut)), { recursive: true });
+    writeFileSync(resolve(args.linesOut), JSON.stringify(geojson));
+    console.log(`wrote ${features.length} rail lines to ${args.linesOut}`);
+  }
+
 
   const graph: RailGraph = { nodes, edges, stations: {} };
   if (args.gtfs) {

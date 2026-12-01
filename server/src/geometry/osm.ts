@@ -8,15 +8,25 @@ export interface OsmWay {
 
 const RAIL_TYPES = new Set(['rail', 'light_rail', 'subway', 'tram', 'narrow_gauge', 'monorail']);
 
-/** Railway ways we can route trains over. Disused/abandoned lines are excluded. */
-export function isRoutableRail(tags: Record<string, string>): boolean {
+/** Any railway way we can draw as a track, including sidings and yards. Abandoned/disused excluded. */
+export function isRailLine(tags: Record<string, string>): boolean {
   const railway = tags.railway ?? '';
   if (!RAIL_TYPES.has(railway)) return false;
+  const lifecycle = tags.railway ?? '';
+  if (lifecycle === 'abandoned' || lifecycle === 'disused' || tags.abandoned === 'yes' || tags.disused === 'yes') return false;
+  return true;
+}
+
+/** Railway ways we can route trains over. Disused/abandoned lines and sidings/yards/spurs are excluded. */
+export function isRoutableRail(tags: Record<string, string>): boolean {
+  if (!isRailLine(tags)) return false;
   const service = tags.service ?? '';
   return service !== 'yard' && service !== 'siding' && service !== 'spur';
 }
 
-export function parseOverpassJson(text: string): OsmWay[] {
+export function parseOverpassJson(text: string, options: { routableOnly?: boolean } = {}): OsmWay[] {
+  const routableOnly = options.routableOnly ?? true;
+  const filter = (tags: Record<string, string>) => (routableOnly ? isRoutableRail(tags) : isRailLine(tags));
   const parsed = JSON.parse(text) as {
     elements?: Array<{
       type?: string;
@@ -38,7 +48,7 @@ export function parseOverpassJson(text: string): OsmWay[] {
   for (const element of parsed.elements ?? []) {
     if (element.type !== 'way') continue;
     const tags = element.tags ?? {};
-    if (!isRoutableRail(tags)) continue;
+    if (!filter(tags)) continue;
     const coords: Array<[number, number]> = [];
     if (element.geometry) {
       for (const point of element.geometry) {
@@ -59,7 +69,9 @@ export function parseOverpassJson(text: string): OsmWay[] {
  * Streaming OSM XML parser. Nodes are collected first and ways are resolved at the end,
  * which matches the usual node-then-way ordering of `.osm` extracts.
  */
-export function parseOsmXml(xml: string): OsmWay[] {
+export function parseOsmXml(xml: string, options: { routableOnly?: boolean } = {}): OsmWay[] {
+  const routableOnly = options.routableOnly ?? true;
+  const filter = (tags: Record<string, string>) => (routableOnly ? isRoutableRail(tags) : isRailLine(tags));
   const parser = sax.parser(true, { trim: true });
   const nodes = new Map<string, [number, number]>();
   const rawWays: Array<{ refs: string[]; tags: Record<string, string> }> = [];
@@ -95,7 +107,7 @@ export function parseOsmXml(xml: string): OsmWay[] {
 
   const ways: OsmWay[] = [];
   for (const way of rawWays) {
-    if (!isRoutableRail(way.tags)) continue;
+    if (!filter(way.tags)) continue;
     const coords: Array<[number, number]> = [];
     for (const ref of way.refs) {
       const node = nodes.get(ref);

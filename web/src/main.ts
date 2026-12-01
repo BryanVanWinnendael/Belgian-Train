@@ -10,7 +10,7 @@ import {
   type TrainView,
 } from '@belgiantrain/shared';
 import { api, type AppConfig } from './api.js';
-import { createMap, setProjection, TerrainElevation, type ProjectionMode } from './map.js';
+import { createMap, setProjection, TerrainElevation, applyBasemapTuning, addRailLayer, addBuildingLayer, addOpenRailwayMapOverlay, removeOpenRailwayMapOverlay, setDarkMode, hideLibertyRails, type ProjectionMode } from './map.js';
 import { LiveTrains } from './trains.js';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -24,6 +24,9 @@ app.innerHTML = `
       <span id="mode" class="pill">connecting…</span>
       <span id="freshness" class="pill">…</span>
       <span id="count" class="pill">…</span>
+      <button id="rail-focus" class="button" type="button" aria-pressed="true">Rail focus</button>
+      <button id="dark-mode" class="button" type="button" aria-pressed="false">Dark</button>
+      <button id="orm" class="button" type="button" aria-pressed="false">OpenRailwayMap</button>
       <button id="projection" class="button" type="button">Mercator view</button>
     </div>
   </header>
@@ -67,6 +70,9 @@ const freshnessPill = document.querySelector<HTMLSpanElement>('#freshness')!;
 const countPill = document.querySelector<HTMLSpanElement>('#count')!;
 const attribution = document.querySelector<HTMLSpanElement>('#attribution')!;
 const projectionButton = document.querySelector<HTMLButtonElement>('#projection')!;
+const railFocusButton = document.querySelector<HTMLButtonElement>('#rail-focus')!;
+const darkModeButton = document.querySelector<HTMLButtonElement>('#dark-mode')!;
+const ormButton = document.querySelector<HTMLButtonElement>('#orm')!;
 const searchInput = document.querySelector<HTMLInputElement>('#search')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
 const delayFilters = document.querySelector<HTMLDivElement>('#delay-filters')!;
@@ -289,9 +295,17 @@ async function boot(): Promise<void> {
     styleUrl: config.mapStyleUrl,
     terrainTilesUrl: config.terrainTilesUrl,
     terrainExaggeration: config.terrainExaggeration,
+    railLinesUrl: config.railLinesUrl,
+    buildingTilesUrl: config.buildingTilesUrl,
+    openRailwayMapStyle: config.openRailwayMapStyle,
+    openRailwayMapTileSize: config.openRailwayMapTileSize,
   });
   mapInstance = map;
-  map.once('style.load', () => setProjection(map, projection));
+  map.once('style.load', () => {
+    setProjection(map, projection);
+    hideLibertyRails(map);
+    applyBasemapTuning(map, true);
+  });
 
   live = new LiveTrains(
     map,
@@ -314,6 +328,8 @@ async function boot(): Promise<void> {
     renderDelayFilters();
     updateMapPadding();
     followLoop();
+    if (config?.railLinesUrl) void addRailLayer(map, config.railLinesUrl);
+    if (config?.buildingTilesUrl) addBuildingLayer(map, config.buildingTilesUrl);
   });
   map.on('error', (event) => {
     if (!map.isStyleLoaded()) loading.textContent = `Map failed to load: ${event.error?.message ?? 'unknown error'}`;
@@ -322,6 +338,26 @@ async function boot(): Promise<void> {
   // Following stops as soon as the user takes control of the map.
   map.on('dragstart', () => setFollowing(null));
   window.addEventListener('resize', updateMapPadding);
+
+  railFocusButton.addEventListener('click', () => {
+    const next = railFocusButton.getAttribute('aria-pressed') !== 'true';
+    railFocusButton.setAttribute('aria-pressed', String(next));
+    applyBasemapTuning(map, next);
+  });
+
+  darkModeButton.addEventListener('click', () => {
+    const next = darkModeButton.getAttribute('aria-pressed') !== 'true';
+    darkModeButton.setAttribute('aria-pressed', String(next));
+    setDarkMode(map, next);
+    document.body.classList.toggle('dark', next);
+  });
+
+  ormButton.addEventListener('click', () => {
+    const next = ormButton.getAttribute('aria-pressed') !== 'true';
+    ormButton.setAttribute('aria-pressed', String(next));
+    if (next) addOpenRailwayMapOverlay(map, config?.openRailwayMapStyle || 'standard', config?.openRailwayMapTileSize ?? 256);
+    else removeOpenRailwayMapOverlay(map);
+  });
 
   projectionButton.addEventListener('click', () => {
     projection = projection === 'globe' ? 'mercator' : 'globe';

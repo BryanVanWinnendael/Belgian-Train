@@ -54,6 +54,25 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return reply.code(404).send({ error: 'Trip is not currently running' });
   });
 
+  // Serve an offline-generated GeoJSON/PMTiles file from data/ if present.
+  const serveDataFile = (urlPath: string, fileName: string, contentType: string) => {
+    app.get(urlPath, async (_request, reply) => {
+      const { readFile } = await import('node:fs/promises');
+      const { join } = await import('node:path');
+      try {
+        const buffer = await readFile(join(config.dataDir, fileName));
+        reply.header('Content-Type', contentType);
+        reply.header('Cache-Control', 'public, max-age=86400');
+        return reply.send(buffer);
+      } catch {
+        return reply.code(404).send({ error: 'Not generated yet' });
+      }
+    });
+  };
+  serveDataFile('/api/rail-lines', 'rail-lines.geojson', 'application/geo+json');
+  serveDataFile('/api/buildings', 'buildings.pmtiles', 'application/x-pmtiles');
+  serveDataFile('/api/buildings.geojson', 'buildings.geojson', 'application/geo+json');
+
   app.get('/api/health', async (_request, reply): Promise<Health> => {
     reply.header('Cache-Control', 'no-store');
     const staticState = store.status;
@@ -78,6 +97,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       mapStyleUrl: config.mapStyleUrl,
       terrainTilesUrl: config.terrainTilesUrl,
       terrainExaggeration: config.terrainExaggeration,
+      railLinesUrl: config.railLinesUrl,
+      buildingTilesUrl: config.buildingTilesUrl,
+      openRailwayMapStyle: config.openRailwayMapStyle,
+      openRailwayMapTileSize: config.openRailwayMapTileSize,
       attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
       maxSpeedKmh: config.maxSpeedKmh,
       clockOffsetMs: 0, // the browser derives this from serverNowMs

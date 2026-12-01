@@ -20,6 +20,10 @@ export interface Config {
   mapStyleUrl: string;
   terrainTilesUrl: string;
   terrainExaggeration: number;
+  railLinesUrl: string;
+  buildingTilesUrl: string;
+  openRailwayMapStyle: string;
+  openRailwayMapTileSize: number;
   datasetDate: string | null;
   dataDir: string;
 }
@@ -52,6 +56,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     terrainTilesUrl:
       env.TERRAIN_TILES_URL ?? 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
     terrainExaggeration: num(env.TERRAIN_EXAGGERATION, 1.2),
+    railLinesUrl: env.RAIL_LINES_URL ?? '/api/rail-lines',
+    buildingTilesUrl: env.BUILDING_TILES_URL ?? '/api/buildings.geojson',
+    openRailwayMapStyle: env.OPENRAILWAYMAP_STYLE ?? '',
+    openRailwayMapTileSize: num(env.OPENRAILWAYMAP_TILE_SIZE, 256),
     datasetDate: env.SNCB_DATASET_DATE ?? null,
     dataDir,
   };
