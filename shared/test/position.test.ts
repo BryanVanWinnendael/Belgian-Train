@@ -48,6 +48,19 @@ describe('positionAt', () => {
     expect(end.point.lat).toBeCloseTo(b.lat, 6);
   });
 
+  it('interpolates along a curved polyline, not the chord between the endpoint stops', () => {
+    const north = { lon: 4.1, lat: 50.4 };
+    const curved = makeGeometry('curve', [a, north, b], false);
+    const seg = segment({ geomId: 'curve', lengthM: curved.lengthM });
+    const mid = positionAt(seg, curved, 1_050_000)!;
+    const chordMid = { lon: (a.lon + b.lon) / 2, lat: (a.lat + b.lat) / 2 };
+
+    expect(mid.progress).toBeCloseTo(0.5, 6);
+    // A straight stop-to-stop interpolation would land on the chord midpoint.
+    expect(distanceM(mid.point, chordMid)).toBeGreaterThan(10_000);
+    expect(mid.point.lat).toBeGreaterThan(50.2);
+  });
+
   it('caps the estimated average speed', () => {
     const fast = positionAt(segment({ arrMs: 1_001_000 }), geometry, 1_000_500, 200)!;
     expect(fast.speedKmh).toBe(200);

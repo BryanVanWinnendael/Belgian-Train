@@ -300,6 +300,8 @@ async function boot(): Promise<void> {
     openRailwayMapStyle: config.openRailwayMapStyle,
     openRailwayMapTileSize: config.openRailwayMapTileSize,
   });
+  // Dev-only handle for debugging and deterministic screenshots.
+  if (import.meta.env.DEV) (window as unknown as { __map?: typeof map }).__map = map;
   mapInstance = map;
   map.once('style.load', () => {
     setProjection(map, projection);

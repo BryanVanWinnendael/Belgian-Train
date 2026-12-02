@@ -70,6 +70,23 @@ describe('server integration', () => {
     socket.close();
   });
 
+  it('passes shape id and stop distances through to the geometry service', async () => {
+    const { app } = await start();
+    const shaped = await app.inject({
+      method: 'GET',
+      url: '/api/geometry/BRN/ANT?shapeId=sh_bru_ant&fromDist=3000&toDist=43000',
+    });
+    expect(shaped.statusCode).toBe(200);
+    const body = shaped.json();
+    expect(body).toMatchObject({ id: 'BRN__ANT@s=sh_bru_ant&f=3000&t=43000', approximate: false });
+    expect(body.points.length).toBeGreaterThan(2);
+    expect(body.lengthM).toBeGreaterThan(35_000);
+
+    // The shape-less pair must not be served the shape geometry from the cache.
+    const plain = await app.inject({ method: 'GET', url: '/api/geometry/BRN/ANT' });
+    expect(plain.json().id).toBe('BRN__ANT');
+  });
+
   it('runs the full pipeline in mock realtime mode and reports freshness', async () => {
     const { app, realtime, clock, engine } = await start({ MOCK_REALTIME: 'true' });
     await realtime.poll(clock());

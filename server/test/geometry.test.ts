@@ -127,7 +127,8 @@ describe('geometry preference', () => {
 
     const routes = JSON.parse(readFileSync(join(dataDir, 'rail-routes.json'), 'utf8')) as Record<string, unknown>;
     expect(routes.BRU__ANT).toBeDefined();
-    expect(logs.some((line) => line.includes('OSM rail route computed'))).toBe(true);
+    expect(logs.some((line) => line.includes('geometry osm BRU → ANT'))).toBe(true);
+    expect(logs.some((line) => line.includes('totals shape=0 osm=1 straight=0'))).toBe(true);
 
     // Second service instance reads the persisted route without needing the graph.
     const reloaded = new GeometryService({ ...config }, () => schedule, () => undefined);
@@ -153,6 +154,89 @@ describe('geometry preference', () => {
     const config = { ...loadConfig({}), dataDir, maxSnapDistanceM: 100 };
     const service = new GeometryService(config, () => schedule, () => undefined);
     expect(service.get('BRU', 'FAR').approximate).toBe(true);
+  });
+});
+
+describe('geometry diagnostics and shape cache keys', () => {
+  it('returns the same shape geometry by id and does not leak it into the shape-less pair', async () => {
+    const schedule = await fixtureSchedule();
+    const config = { ...loadConfig({}), dataDir: tempDataDir() };
+    const service = new GeometryService(config, () => schedule, () => undefined);
+
+    const shaped = service.get('BRN', 'ANT', 'sh_bru_ant', 3000, 43000);
+    expect(shaped.id).not.toBe('BRN__ANT');
+    expect(service.getById(shaped.id)).toBe(shaped);
+    expect(service.levelOf(shaped.id)).toBe('shape');
+
+    const unshaped = service.get('BRN', 'ANT');
+    expect(unshaped.id).toBe('BRN__ANT');
+    expect(unshaped.approximate).toBe(true);
+    expect(service.statsSnapshot()).toEqual({ shape: 1, osm: 0, straight: 1 });
+  });
+
+  it('can force a geometry level for debugging and screenshots', async () => {
+    const schedule = await fixtureSchedule();
+    const dataDir = tempDataDir();
+    const graph = graphFixture();
+    writeFileSync(join(dataDir, 'rail-graph.json'), JSON.stringify(graph));
+    const base = { ...loadConfig({}), dataDir };
+
+    const straight = new GeometryService({ ...base, geometryMode: 'straight' }, () => schedule, () => undefined);
+    const forcedStraight = straight.get('BRN', 'ANT', 'sh_bru_ant', 3000, 43000);
+    expect(forcedStraight.approximate).toBe(true);
+    expect(forcedStraight.points).toHaveLength(2);
+
+    const osm = new GeometryService({ ...base, geometryMode: 'osm' }, () => schedule, () => undefined);
+    const forcedOsm = osm.get('BRN', 'ANT', 'sh_bru_ant', 3000, 43000);
+    expect(forcedOsm.approximate).toBe(false);
+    expect(forcedOsm.points.length).toBeGreaterThan(2);
+    expect(osm.levelOf(forcedOsm.id)).toBe('osm');
+  });
+
+  it('warns loudly at startup when the rail graph is missing', async () => {
+    const schedule = await fixtureSchedule();
+    const config = { ...loadConfig({}), dataDir: tempDataDir() };
+    const warnings: string[] = [];
+    new GeometryService(config, () => schedule, () => undefined, (message) => warnings.push(message));
+    expect(warnings.some((line) => line.includes('RAIL GRAPH MISSING'))).toBe(true);
+  });
+
+  it('reports snap distance and disconnected components for a failed route', async () => {
+    const schedule = await fixtureSchedule();
+    const dataDir = tempDataDir();
+    const graph: RailGraph = {
+      nodes: [
+        [50.8359, 4.3367],
+        [50.84, 4.34],
+        [51.2172, 4.421],
+        [51.22, 4.43],
+      ],
+      edges: [
+        [0, 1, 500],
+        [2, 3, 500],
+      ],
+      stations: { BRU: 0, ANT: 2 },
+    };
+    writeFileSync(join(dataDir, 'rail-graph.json'), JSON.stringify(graph));
+    const config = { ...loadConfig({}), dataDir };
+    const warnings: string[] = [];
+    const service = new GeometryService(config, () => schedule, () => undefined, (message) => warnings.push(message));
+
+    const diagnosis = service.diagnose('BRU', 'ANT');
+    expect(diagnosis.from.snapped).toBe(true);
+    expect(diagnosis.from.component).toBe(0);
+    expect(diagnosis.to.component).toBe(1);
+    expect(diagnosis.sameComponent).toBe(false);
+
+    const geometry = service.get('BRU', 'ANT');
+    expect(geometry.approximate).toBe(true);
+    expect(warnings.some((line) => line.includes('graph is disconnected'))).toBe(true);
+
+    schedule.stations.set('FAR', { id: 'FAR', name: 'Far', lat: 49, lon: 2.6 });
+    const far = service.diagnose('BRU', 'FAR');
+    expect(far.from.snapped).toBe(true);
+    expect(far.to.snapped).toBe(false);
+    expect(far.to.nearestDistanceM).toBeGreaterThan(100_000);
   });
 });
 

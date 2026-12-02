@@ -1,7 +1,6 @@
 import { gtfsSecondsToEpoch, positionAt, relevantServiceDates, type TrainView } from '@belgiantrain/shared';
 import type { Config } from '../config.js';
 import type { GeometryService } from '../geometry/service.js';
-import { geometryId } from '../geometry/service.js';
 import type { ParsedTrip, Schedule } from '../gtfs/types.js';
 
 export interface PredStop {
@@ -131,9 +130,12 @@ export class Engine {
         toStopId: next.stopId,
         depMs,
         arrMs,
-        geomId: geometryId(stop.stopId, next.stopId),
+        geomId: geometry.id,
         approximate: geometry.approximate,
         lengthM: geometry.lengthM,
+        shapeId: trip.shapeId,
+        fromDist: stop.shapeDist,
+        toDist: next.shapeDist,
       };
       const estimated = positionAt(segment, geometry, nowMs, this.config.maxSpeedKmh);
       return {

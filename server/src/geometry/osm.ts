@@ -12,8 +12,7 @@ const RAIL_TYPES = new Set(['rail', 'light_rail', 'subway', 'tram', 'narrow_gaug
 export function isRailLine(tags: Record<string, string>): boolean {
   const railway = tags.railway ?? '';
   if (!RAIL_TYPES.has(railway)) return false;
-  const lifecycle = tags.railway ?? '';
-  if (lifecycle === 'abandoned' || lifecycle === 'disused' || tags.abandoned === 'yes' || tags.disused === 'yes') return false;
+  if (tags.abandoned === 'yes' || tags.disused === 'yes') return false;
   return true;
 }
 

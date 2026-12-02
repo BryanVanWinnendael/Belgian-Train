@@ -15,6 +15,8 @@ export interface Config {
   maxSpeedKmh: number;
   preDepartureMinutes: number;
   demoTime: string | null;
+  /** auto = shapes → OSM → straight; the others force one level (debug/screenshots). */
+  geometryMode: 'auto' | 'shape' | 'osm' | 'straight';
   port: number;
   logLevel: string;
   mapStyleUrl: string;
@@ -31,6 +33,10 @@ export interface Config {
 function num(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return value && Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function geometryMode(value: string | undefined): Config['geometryMode'] {
+  return value === 'shape' || value === 'osm' || value === 'straight' ? value : 'auto';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -50,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxSpeedKmh: num(env.MAX_SPEED_KMH, 200),
     preDepartureMinutes: num(env.PRE_DEPARTURE_MINUTES, 0),
     demoTime: env.DEMO_TIME || null,
+    geometryMode: geometryMode(env.GEOMETRY_MODE),
     port: num(env.PORT, 3001),
     logLevel: env.LOG_LEVEL ?? 'info',
     mapStyleUrl: env.MAP_STYLE_URL ?? 'https://tiles.openfreemap.org/styles/liberty',

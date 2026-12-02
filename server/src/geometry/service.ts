@@ -1,28 +1,106 @@
 import { distanceM, makeGeometry, type GeoPoint, type SegmentGeometry } from '@belgiantrain/shared';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from '../config.js';
 import type { Schedule } from '../gtfs/types.js';
-import { nearestNode, shortestPath, type Node as GraphNode, type RailGraph } from './railGraph.js';
+import {
+  componentsOf,
+  nearestNodeInfo,
+  shortestPath,
+  type Node as GraphNode,
+  type RailGraph,
+} from './railGraph.js';
 
-export function geometryId(from: string, to: string): string {
-  return `${encodeURIComponent(from)}__${encodeURIComponent(to)}`;
+export type GeometryLevel = 'shape' | 'osm' | 'straight';
+
+export interface GeometryStats {
+  shape: number;
+  osm: number;
+  straight: number;
 }
 
-export function parseGeometryId(id: string): { from: string; to: string } | null {
-  const match = /^([^_]+)__(.+)$/.exec(id);
+export interface GeometryIdParts {
+  from: string;
+  to: string;
+  shapeId: string | null;
+  fromDist: number | null;
+  toDist: number | null;
+}
+
+export interface SnapInfo {
+  stopId: string;
+  name: string;
+  snapped: boolean;
+  /** Distance to the nearest graph node, even when it did not snap. */
+  nearestDistanceM: number | null;
+  maxSnapDistanceM: number;
+  component: number | null;
+  componentSize: number | null;
+}
+
+export interface GeometryDiagnosis {
+  graphLoaded: boolean;
+  graphNodes: number;
+  graphEdges: number;
+  from: SnapInfo;
+  to: SnapInfo;
+  sameComponent: boolean | null;
+}
+
+export function geometryId(
+  from: string,
+  to: string,
+  shapeId: string | null = null,
+  fromDist: number | null = null,
+  toDist: number | null = null,
+): string {
+  const base = `${encodeURIComponent(from)}__${encodeURIComponent(to)}`;
+  if (!shapeId) return base;
+  const params = new URLSearchParams({ s: shapeId });
+  if (fromDist !== null || toDist !== null) {
+    params.set('f', fromDist === null ? '' : String(fromDist));
+    params.set('t', toDist === null ? '' : String(toDist));
+  }
+  return `${base}@${params.toString()}`;
+}
+
+export function parseGeometryId(id: string): GeometryIdParts | null {
+  const marker = id.indexOf('@');
+  const base = marker >= 0 ? id.slice(0, marker) : id;
+  const match = /^([^_]+)__(.+)$/.exec(base);
   if (!match) return null;
-  return { from: decodeURIComponent(match[1]!), to: decodeURIComponent(match[2]!) };
+  const params = marker >= 0 ? new URLSearchParams(id.slice(marker + 1)) : null;
+  const f = params?.get('f');
+  const t = params?.get('t');
+  return {
+    from: decodeURIComponent(match[1]!),
+    to: decodeURIComponent(match[2]!),
+    shapeId: params?.get('s') ?? null,
+    fromDist: f ? Number(f) : null,
+    toDist: t ? Number(t) : null,
+  };
+}
+
+interface ResolvedNode {
+  index: number | null;
+  distanceM: number;
+  source: 'graph' | 'snap' | 'none';
 }
 
 type RouteCache = Record<string, Array<[number, number]>>;
 
 /**
- * Geometry preference per stop pair: shapes.txt → cached OSM rail route → straight line.
- * OSM routes are computed lazily from data/rail-graph.json and persisted to data/rail-routes.json.
+ * Geometry preference per trip segment: the GTFS shape cut at the two stops →
+ * cached/route-planned OSM rail graph → straight line flagged as approximate.
+ *
+ * Level counts are logged at startup and every time a new segment is resolved, so it is
+ * obvious when the demo fixture graph or a missing graph forces straight lines.
  */
 export class GeometryService {
   private readonly cache = new Map<string, SegmentGeometry>();
+  private readonly levels = new Map<string, GeometryLevel>();
+  private readonly stats: GeometryStats = { shape: 0, osm: 0, straight: 0 };
+  private readonly graphFile: string;
   private graph: RailGraph | null | undefined;
   private routes: RouteCache | null = null;
 
@@ -30,10 +108,20 @@ export class GeometryService {
     private readonly config: Config,
     private readonly getSchedule: () => Schedule,
     private readonly log: (msg: string) => void,
-  ) {}
+    private readonly warn: (msg: string) => void = log,
+  ) {
+    this.graphFile = join(config.dataDir, 'rail-graph.json');
+    this.logStartup();
+  }
 
-  get(from: string, to: string, shapeId: string | null = null, fromDist?: number | null, toDist?: number | null): SegmentGeometry {
-    const id = geometryId(from, to);
+  get(
+    from: string,
+    to: string,
+    shapeId: string | null = null,
+    fromDist: number | null = null,
+    toDist: number | null = null,
+  ): SegmentGeometry {
+    const id = geometryId(from, to, shapeId, fromDist, toDist);
     const cached = this.cache.get(id);
     if (cached) return cached;
 
@@ -43,21 +131,122 @@ export class GeometryService {
     if (!a || !b) {
       const empty = makeGeometry(id, [], true);
       this.cache.set(id, empty);
+      this.levels.set(id, 'straight');
+      this.stats.straight += 1;
+      this.log(`geometry straight ${from} → ${to}: unknown station; totals ${this.statsLine()}`);
       return empty;
     }
 
-    let geometry = shapeId ? this.fromShape(shapeId, a, b, id, fromDist ?? null, toDist ?? null) : undefined;
-    geometry ??= this.fromOsm(from, to, a, b, id);
+    let geometry: SegmentGeometry | undefined;
+    let level: GeometryLevel = 'straight';
+    const mode = this.config.geometryMode;
+    if (shapeId && (mode === 'auto' || mode === 'shape')) {
+      geometry = this.fromShape(shapeId, a, b, id, fromDist, toDist);
+      if (geometry) level = 'shape';
+    }
+    if (!geometry && (mode === 'auto' || mode === 'osm')) {
+      geometry = this.fromOsm(from, to, a, b, id);
+      if (geometry) level = 'osm';
+    }
     geometry ??= makeGeometry(id, [{ lon: a.lon, lat: a.lat }, { lon: b.lon, lat: b.lat }], true);
+
     this.cache.set(id, geometry);
+    this.levels.set(id, level);
+    this.stats[level] += 1;
+    const km = (geometry.lengthM / 1000).toFixed(1);
+    const suffix = geometry.approximate ? ' (approximate straight line)' : '';
+    this.log(
+      `geometry ${level} ${from} → ${to}: ${geometry.points.length} pts, ${km} km${suffix}; totals ${this.statsLine()}`,
+    );
     return geometry;
   }
 
   getById(id: string): SegmentGeometry | null {
     const cached = this.cache.get(id);
     if (cached) return cached;
-    const pair = parseGeometryId(id);
-    return pair ? this.get(pair.from, pair.to) : null;
+    const parts = parseGeometryId(id);
+    return parts ? this.get(parts.from, parts.to, parts.shapeId, parts.fromDist, parts.toDist) : null;
+  }
+
+  levelOf(id: string): GeometryLevel | null {
+    return this.levels.get(id) ?? null;
+  }
+
+  statsSnapshot(): GeometryStats {
+    return { ...this.stats };
+  }
+
+  /** Explains snap distance and connectivity for a stop pair, whether or not a route exists. */
+  diagnose(from: string, to: string): GeometryDiagnosis {
+    const schedule = this.getSchedule();
+    const graph = this.loadGraph();
+    const describe = (stopId: string): SnapInfo => {
+      const station = schedule.stations.get(stopId);
+      const base: SnapInfo = {
+        stopId,
+        name: station?.name ?? stopId,
+        snapped: false,
+        nearestDistanceM: null,
+        maxSnapDistanceM: this.config.maxSnapDistanceM,
+        component: null,
+        componentSize: null,
+      };
+      if (!graph || !station) return base;
+      const node = this.resolveStationNode(graph, stopId, station);
+      if (node.index === null) return { ...base, nearestDistanceM: node.distanceM };
+      const components = componentsOf(graph);
+      const component = components.component[node.index] ?? null;
+      return {
+        ...base,
+        snapped: true,
+        nearestDistanceM: node.distanceM,
+        component,
+        componentSize: component === null ? null : (components.sizes[component] ?? null),
+      };
+    };
+    const a = describe(from);
+    const b = describe(to);
+    return {
+      graphLoaded: graph !== null,
+      graphNodes: graph?.nodes.length ?? 0,
+      graphEdges: graph?.edges.length ?? 0,
+      from: a,
+      to: b,
+      sameComponent:
+        a.component !== null && b.component !== null ? a.component === b.component : null,
+    };
+  }
+
+  private logStartup(): void {
+    const schedule = this.getSchedule();
+    let tripsWithShape = 0;
+    for (const trip of schedule.tripsById.values()) if (trip.shapeId) tripsWithShape += 1;
+    this.log(
+      `geometry: ${schedule.shapes.size} shape(s) from shapes.txt, ${tripsWithShape}/${schedule.tripsById.size} trips have shape_id`,
+    );
+
+    if (existsSync(this.graphFile)) {
+      const sizeMb = (statSync(this.graphFile).size / (1024 * 1024)).toFixed(1);
+      this.log(`geometry: rail graph found (${sizeMb} MB) at ${this.graphFile}; loading lazily`);
+      if (statSync(this.graphFile).size < 100_000) {
+        this.warn(
+          `geometry: rail graph at ${this.graphFile} is only ${sizeMb} MB and is probably the demo fixture. ` +
+            'Build a Belgium-wide graph (scripts/build-rail-graph or scripts/osm-pbf-to-rail-json.py) or most segments will be straight lines.',
+        );
+      }
+    } else {
+      this.warn(
+        `geometry: RAIL GRAPH MISSING at ${this.graphFile}. Every segment without a shapes.txt shape will be a straight line. ` +
+          'Build it with: npm run rail-graph -- --url https://overpass-api.de/api/interpreter',
+      );
+    }
+    this.log(
+      `geometry preference: ${this.config.geometryMode === 'auto' ? 'shapes.txt → OSM rail graph → straight line (approximate)' : `forced mode=${this.config.geometryMode}`}; totals ${this.statsLine()}`,
+    );
+  }
+
+  private statsLine(): string {
+    return `shape=${this.stats.shape} osm=${this.stats.osm} straight=${this.stats.straight}`;
   }
 
   private fromShape(
@@ -71,22 +260,35 @@ export class GeometryService {
     const shape = this.getSchedule().shapes.get(shapeId);
     if (!shape || shape.length < 2) return undefined;
     const points: GeoPoint[] = shape.map((point) => ({ lon: point.lon, lat: point.lat }));
+    const measured = cumulativeDistances(points);
+
     // Prefer the feed's own shape_dist_traveled so shape cuts line up with stop_times values.
+    // Feeds sometimes declare it in kilometres; scale when the declared total is far below geometry.
     const declared = shape.map((point) => point.dist);
-    const cumulative = declared.every((dist) => dist !== null)
-      ? (declared as number[])
-      : cumulativeDistances(points);
+    let cumulative = measured;
+    let scale = 1;
+    if (declared.every((dist) => dist !== null)) {
+      const declaredCumulative = declared as number[];
+      const declaredTotal = declaredCumulative[declaredCumulative.length - 1] ?? 0;
+      const measuredTotal = measured[measured.length - 1] ?? 0;
+      if (declaredTotal > 0 && measuredTotal > 0 && declaredTotal < measuredTotal / 2) scale = 1000;
+      cumulative = declaredCumulative.map((dist) => dist * scale);
+    }
     const total = cumulative[cumulative.length - 1] ?? 0;
 
-    let start = fromDist;
-    let end = toDist;
+    const scaledFrom = fromDist === null ? null : fromDist * scale;
+    const scaledTo = toDist === null ? null : toDist * scale;
+    let start = scaledFrom;
+    let end = scaledTo;
     if (start === null || end === null) {
       start = cumulative[nearestIndex(points, a)] ?? 0;
       end = cumulative[nearestIndex(points, b)] ?? total;
     }
     const cut = pointsBetween(points, cumulative, start, end);
     if (cut.length < 2) return undefined;
-    return makeGeometry(id, cut, false);
+    const geometry = makeGeometry(id, cut, false);
+    // Two stops that resolve to the same shape point would otherwise "move" zero metres.
+    return geometry.lengthM > 1 ? geometry : undefined;
   }
 
   private fromOsm(
@@ -103,39 +305,73 @@ export class GeometryService {
     }
     const graph = this.loadGraph();
     if (!graph) return undefined;
-    const fromNode = this.stationNode(graph, from, a);
-    const toNode = this.stationNode(graph, to, b);
-    if (fromNode === null || toNode === null) return undefined;
-    const path = shortestPath(graph, fromNode, toNode);
-    if (!path || path.length < 2) return undefined;
+
+    const fromNode = this.resolveStationNode(graph, from, a);
+    const toNode = this.resolveStationNode(graph, to, b);
+    if (fromNode.index === null || toNode.index === null) {
+      this.logSnapFailure(from, a, fromNode);
+      this.logSnapFailure(to, b, toNode);
+      return undefined;
+    }
+    const path = shortestPath(graph, fromNode.index, toNode.index);
+    if (!path || path.length < 2) {
+      const components = componentsOf(graph);
+      const fromComponent = components.component[fromNode.index] ?? -1;
+      const toComponent = components.component[toNode.index] ?? -1;
+      this.warn(
+        `geometry: no rail path ${from} → ${to}; ` +
+          `${from} is in component ${fromComponent} (${components.sizes[fromComponent] ?? 0} nodes), ` +
+          `${to} in component ${toComponent} (${components.sizes[toComponent] ?? 0} nodes)` +
+          (fromComponent !== toComponent ? ' — graph is disconnected between them' : ''),
+      );
+      return undefined;
+    }
     const points = path.map((index) => graph.nodes[index]!);
     routes[`${from}__${to}`] = points.map(([lat, lon]) => [lat, lon]);
     this.persistRoutes(routes);
-    this.log(`OSM rail route computed for ${from} → ${to} (${path.length} nodes)`);
     return makeGeometry(id, points.map(([lat, lon]) => ({ lon, lat })), false);
   }
 
-  private stationNode(graph: RailGraph, stopId: string, station: { lat: number; lon: number }): number | null {
+  private logSnapFailure(stopId: string, station: { lat: number; lon: number }, node: ResolvedNode): void {
+    if (node.index !== null) return;
+    const name = this.getSchedule().stations.get(stopId)?.name ?? stopId;
+    this.warn(
+      `geometry: stop ${stopId} (${name}) did not snap to the rail graph: ` +
+        `nearest node ${Math.round(node.distanceM)} m > ${this.config.maxSnapDistanceM} m limit`,
+    );
+  }
+
+  private resolveStationNode(graph: RailGraph, stopId: string, station: { lat: number; lon: number }): ResolvedNode {
     const known = graph.stations[stopId];
-    if (known !== undefined && graph.nodes[known]) return known;
+    if (known !== undefined && graph.nodes[known]) {
+      return { index: known, distanceM: 0, source: 'graph' };
+    }
     const node: GraphNode = [station.lat, station.lon];
-    return nearestNode(graph.nodes, node, this.config.maxSnapDistanceM);
+    const nearest = nearestNodeInfo(graph.nodes, node);
+    if (nearest.index >= 0 && nearest.distanceM <= this.config.maxSnapDistanceM) {
+      return { index: nearest.index, distanceM: nearest.distanceM, source: 'snap' };
+    }
+    return { index: null, distanceM: nearest.distanceM, source: 'none' };
   }
 
   private loadGraph(): RailGraph | null {
     if (this.graph !== undefined) return this.graph;
-    const file = join(this.config.dataDir, 'rail-graph.json');
     try {
-      if (!existsSync(file)) {
+      if (!existsSync(this.graphFile)) {
         this.graph = null;
-        this.log('rail graph not found; using straight-line fallback (run scripts/build-rail-graph)');
         return null;
       }
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as RailGraph;
+      const parsed = JSON.parse(readFileSync(this.graphFile, 'utf8')) as RailGraph;
       this.graph = Array.isArray(parsed.nodes) && Array.isArray(parsed.edges) ? parsed : null;
+      if (this.graph) {
+        const stations = Object.keys(this.graph.stations ?? {}).length;
+        this.log(
+          `geometry: rail graph loaded: ${this.graph.nodes.length} nodes, ${this.graph.edges.length} edges, ${stations} pre-snapped stations`,
+        );
+      }
     } catch (error) {
       this.graph = null;
-      this.log(`could not read rail graph: ${error instanceof Error ? error.message : String(error)}`);
+      this.warn(`geometry: could not read rail graph at ${this.graphFile}: ${error instanceof Error ? error.message : String(error)}`);
     }
     return this.graph;
   }

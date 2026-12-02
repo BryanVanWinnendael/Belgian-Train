@@ -23,7 +23,7 @@ export async function buildServer(env: NodeJS.ProcessEnv = process.env) {
   const log = (message: string) => app.log.info(message);
   const store = new ScheduleStore(config, log);
   await store.loadInitial();
-  const geometry = new GeometryService(config, () => store.schedule, log);
+  const geometry = new GeometryService(config, () => store.schedule, log, (message) => app.log.warn(message));
   const realtime = new RealtimeStore(config, () => store.schedule, log, clock);
   const engine = new Engine(
     config,

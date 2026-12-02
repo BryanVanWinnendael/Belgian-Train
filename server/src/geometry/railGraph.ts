@@ -44,7 +44,8 @@ export function graphFromWays(ways: WayGeometry[]): { nodes: Node[]; edges: Edge
   return { nodes, edges };
 }
 
-export function nearestNode(nodes: Node[], point: Node, maxDistanceM: number): number | null {
+/** Nearest node and its distance, even when it is farther away than any snap threshold. */
+export function nearestNodeInfo(nodes: Node[], point: Node): { index: number; distanceM: number } {
   let best = -1;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (let i = 0; i < nodes.length; i += 1) {
@@ -55,7 +56,113 @@ export function nearestNode(nodes: Node[], point: Node, maxDistanceM: number): n
       best = i;
     }
   }
-  return bestDistance <= maxDistanceM ? best : null;
+  return { index: best, distanceM: bestDistance };
+}
+
+// Grid index for snap lookups: a country-wide graph has millions of nodes, so scanning all of
+// them per GTFS stop (or per fixture stop at runtime) is too slow. 0.01° is ~1.1 km.
+const GRID_CELL_DEG = 0.01;
+const gridCache = new WeakMap<Node[], Map<string, number[]>>();
+
+function gridFor(nodes: Node[]): Map<string, number[]> {
+  const cached = gridCache.get(nodes);
+  if (cached) return cached;
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    const key = `${Math.floor(node[0] / GRID_CELL_DEG)},${Math.floor(node[1] / GRID_CELL_DEG)}`;
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(i);
+    else grid.set(key, [i]);
+  }
+  gridCache.set(nodes, grid);
+  return grid;
+}
+
+export function nearestNode(nodes: Node[], point: Node, maxDistanceM: number): number | null {
+  if (nodes.length === 0) return null;
+  const grid = gridFor(nodes);
+  const latCell = Math.floor(point[0] / GRID_CELL_DEG);
+  const lonCell = Math.floor(point[1] / GRID_CELL_DEG);
+  const maxRing = Math.ceil(maxDistanceM / (GRID_CELL_DEG * 111_000)) + 1;
+  let best = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let ring = 0; ring <= maxRing; ring += 1) {
+    for (let dLat = -ring; dLat <= ring; dLat += 1) {
+      for (let dLon = -ring; dLon <= ring; dLon += 1) {
+        if (Math.max(Math.abs(dLat), Math.abs(dLon)) !== ring) continue;
+        const bucket = grid.get(`${latCell + dLat},${lonCell + dLon}`);
+        if (!bucket) continue;
+        for (const index of bucket) {
+          const node = nodes[index]!;
+          const d = distanceM({ lat: point[0], lon: point[1] }, { lat: node[0], lon: node[1] });
+          if (d < bestDistance) {
+            bestDistance = d;
+            best = index;
+          }
+        }
+      }
+    }
+  }
+  return bestDistance <= maxDistanceM && best >= 0 ? best : null;
+}
+
+/** Undirected adjacency, built once per graph object and reused by routing and diagnostics. */
+const adjacencyCache = new WeakMap<RailGraph, Map<number, Array<[number, number]>>>();
+
+export function adjacencyOf(graph: RailGraph): Map<number, Array<[number, number]>> {
+  const cached = adjacencyCache.get(graph);
+  if (cached) return cached;
+  const adjacency = new Map<number, Array<[number, number]>>();
+  const add = (node: number, next: number, weight: number): void => {
+    const list = adjacency.get(node);
+    if (list) list.push([next, weight]);
+    else adjacency.set(node, [[next, weight]]);
+  };
+  for (const [a, b, weight] of graph.edges) {
+    add(a, b, weight);
+    add(b, a, weight);
+  }
+  adjacencyCache.set(graph, adjacency);
+  return adjacency;
+}
+
+export interface GraphComponents {
+  /** Component id per node index. */
+  component: Int32Array;
+  /** Node count per component id. */
+  sizes: number[];
+}
+
+const componentCache = new WeakMap<RailGraph, GraphComponents>();
+
+/** Connected components of the rail graph, used to explain why no path exists. */
+export function componentsOf(graph: RailGraph): GraphComponents {
+  const cached = componentCache.get(graph);
+  if (cached) return cached;
+  const adjacency = adjacencyOf(graph);
+  const component = new Int32Array(graph.nodes.length).fill(-1);
+  const sizes: number[] = [];
+  for (let start = 0; start < graph.nodes.length; start += 1) {
+    if (component[start] !== -1) continue;
+    const id = sizes.length;
+    let size = 0;
+    const queue = [start];
+    component[start] = id;
+    while (queue.length > 0) {
+      const node = queue.pop()!;
+      size += 1;
+      for (const [next] of adjacency.get(node) ?? []) {
+        if (component[next] !== -1) continue;
+        component[next] = id;
+        queue.push(next);
+      }
+    }
+    sizes.push(size);
+  }
+  const result = { component, sizes };
+  componentCache.set(graph, result);
+  return result;
 }
 
 class MinHeap {
@@ -100,16 +207,7 @@ class MinHeap {
 /** Dijkstra over the undirected rail graph. Returns node indices, or null when unreachable. */
 export function shortestPath(graph: RailGraph, from: number, to: number): number[] | null {
   if (from === to) return [from];
-  const adjacency = new Map<number, Array<[number, number]>>();
-  const add = (node: number, next: number, weight: number): void => {
-    const list = adjacency.get(node);
-    if (list) list.push([next, weight]);
-    else adjacency.set(node, [[next, weight]]);
-  };
-  for (const [a, b, weight] of graph.edges) {
-    add(a, b, weight);
-    add(b, a, weight);
-  }
+  const adjacency = adjacencyOf(graph);
   const distances = new Map<number, number>([[from, 0]]);
   const previous = new Map<number, number>();
   const heap = new MinHeap();

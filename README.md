@@ -48,7 +48,8 @@ of service.
 | `npm run build` | Build shared, server and the static web bundle |
 | `npm run start -w @belgiantrain/server` | Run the built server; it also serves `web/dist` |
 | `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
-| `npm run rail-graph -- fixtures/rail.osm data/rail-graph.json` | Build the OSM rail graph |
+| `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json --gtfs data/static.gtfs.zip` | Build the OSM rail graph (and `rail-lines.geojson`) |
+| `npx tsx scripts/geometry-debug.ts BRU ANT --gtfs fixtures/gtfs.zip --geojson data/bru-ant.geojson` | Print the resolved geometry for a stop pair and export it |
 | `npm run fixtures` | Rebuild `fixtures/gtfs.zip` from `fixtures/gtfs/` |
 
 Playwright needs its browser once: `npx playwright install chromium`.
@@ -94,24 +95,80 @@ dev worker fails to load (see `DECISIONS.md`).
   and a note when the route is an approximate straight line.
 - **Follow** keeps the camera on the selected train; dragging the map turns follow off.
 
-## Rail geometry (optional but recommended)
+## Rail geometry
 
-Without a rail graph the server still works: it cuts trips from `shapes.txt` and falls back to
-straight lines flagged `approximate`. To route trips that have no shape, build the graph from an
-OpenStreetMap extract:
+Every segment is resolved in this order and the level is logged:
 
-```bash
-# fixture extract, enough for the demo feed
-npm run rail-graph -- fixtures/rail.osm data/rail-graph.json
+1. **`shapes.txt`** — the trip's shape, cut between the two stops with `shape_dist_traveled`
+   (or nearest shape point when the feed has no distances).
+2. **OSM rail graph** — shortest path between the two stations snapped to `data/rail-graph.json`.
+3. **Straight line** — flagged `approximate`; the UI says so in the train detail panel.
 
-# real Belgium extract (OSM XML or Overpass JSON)
-npm run rail-graph -- --in belgium.osm --out data/rail-graph.json
-npm run rail-graph -- --url https://overpass-api.de/api/interpreter --out data/rail-graph.json
+At startup the server logs how many shapes the feed has, whether the graph exists (and warns
+loudly when it is missing or looks like the tiny demo fixture), and the preference order. Each new
+segment logs its level, point count, length and running totals:
+
+```
+geometry: 0 shape(s) from shapes.txt, 0/... trips have shape_id
+geometry: rail graph found (17.7 MB) at .../data/rail-graph.json; loading lazily
+geometry osm BRU → ANT: 983 pts, 47.5 km; totals shape=0 osm=1 straight=0
 ```
 
-PBF is not read in-process; convert it first with `osmium cat belgium.osm.pbf -o belgium.osm`.
-Routes are computed lazily per stop pair and cached in `data/rail-routes.json`. Only routable
-`railway=*` lines are used; yards, sidings, spurs and abandoned lines are excluded.
+When a stop does not snap, the log shows the stop id, name and distance to the nearest rail node.
+When two snapped stops are in different graph components, it logs both component sizes. Force a
+level for debugging or deterministic screenshots with `GEOMETRY_MODE=shape|osm|straight`
+(default `auto`).
+
+### Build a real Belgium graph
+
+The rail graph is generated, not committed (`data/` is gitignored). A checkout without
+`data/rail-graph.json` — or with the eight-node fixture graph — sends almost every real segment
+down the straight-line fallback, and startup warns about it. Build the real graph from
+OpenStreetMap:
+
+```bash
+# Overpass JSON for all Belgian railway ways (fastest reproducible path)
+curl --data-urlencode "data@data/overpass-rail.ql" \
+  -H "Accept: application/json" -H "User-Agent: belgiantrain-dev/0.1" \
+  -o data/rail-belgium.json https://overpass-api.de/api/interpreter
+
+npx tsx scripts/build-rail-graph.ts \
+  --in data/rail-belgium.json --out data/rail-graph.json \
+  --lines-out data/rail-lines.geojson --gtfs data/static.gtfs.zip
+```
+
+Alternatively convert a Geofabrik PBF first; the converter needs `python -m pip install osmium`:
+
+```bash
+python scripts/osm-pbf-to-rail-json.py data/belgium-latest.osm.pbf data/rail-belgium.json
+```
+
+The build prints way/node/edge counts and the snapped-station ratio, warns below 50%, and deletes
+the stale `data/rail-routes.json` cache. For Belgium the result is roughly 324k nodes, 328k edges
+and 2767/2819 stations snapped within 300 m. Route paths are cached per stop pair in
+`data/rail-routes.json`. Only routable `railway=*` lines are routed over; yards, sidings, spurs and
+abandoned lines are excluded from the graph (but kept in `rail-lines.geojson` for drawing).
+
+### Diagnose one corridor
+
+```bash
+npx tsx scripts/geometry-debug.ts BRU ANT --gtfs fixtures/gtfs.zip --geojson data/bru-ant.geojson
+```
+
+(`npm run geometry:debug -- ...` also exists, but npm on Windows can drop the `--gtfs` flag.)
+
+It prints the geometry level, point count, length, approximate flag, graph size, snap distance and
+connected component for both stops, and optionally exports the polyline as GeoJSON.
+
+### Before/after: Brussels–Antwerp
+
+With `GEOMETRY_MODE=straight` the train sits off the tracks and the trail is a chord; with the real
+graph (`GEOMETRY_MODE=osm`) it follows the line through Mechelen. The fixture feed's `IC3033` at
+`DEMO_TIME=08:25` makes both shots reproducible.
+
+![Straight-line fallback](docs/screenshots/geometry-before.jpg)
+![OSM rail path](docs/screenshots/geometry-after.jpg)
+
 
 ## Building heights (optional, heavy)
 
@@ -148,7 +205,7 @@ Copy `.env.example` to `.env`; every variable is documented there. The important
   deterministic mock delays and cancellations so the app is fully demoable without a key.
 - **Clock** — `DEMO_TIME` is dev-only; leave it empty in production.
 - **Map / engine / geometry** — style URL, Terrarium template, exaggeration, speed cap, snap
-  distance, pre-departure window.
+  distance, pre-departure window, and `GEOMETRY_MODE` (`auto`/`shape`/`osm`/`straight`).
 
 ### Known unknowns
 

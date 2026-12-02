@@ -8,10 +8,10 @@
  * Input can be an Overpass JSON response (out geom) or an OSM XML file. PBF is not parsed
  * in-process: convert it first with `osmium cat belgium.osm.pbf -o belgium.osm`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { parseGtfsZip } from '../server/src/gtfs/parse.js';
-import { parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
+import { isRoutableRail, parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
 import { graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
 
 interface Args {
@@ -97,15 +97,17 @@ async function readWays(args: Args, routableOnly = true) {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const ways = await readWays(args);
+  // Read/fetch once; keep sidings and yards for the drawn rail layer but route only over
+  // main/branch track. This matters for a country-wide extract.
+  const allWays = await readWays(args, false);
+  const ways = allWays.filter((way) => isRoutableRail(way.tags));
   if (ways.length === 0) throw new Error('no routable railway ways found in the input');
 
   const { nodes, edges } = graphFromWays(ways);
-  console.log(`ways=${ways.length} nodes=${nodes.length} edges=${edges.length}`);
+  console.log(`ways=${allWays.length} routable=${ways.length} nodes=${nodes.length} edges=${edges.length}`);
 
   // Export all rail lines (including sidings/yards) as GeoJSON for the map layer.
   if (args.linesOut) {
-    const allWays = await readWays(args, false);
     const features = allWays.map((way) => ({
       type: 'Feature' as const,
       geometry: {
@@ -139,6 +141,12 @@ async function main(): Promise<void> {
         if (index !== null) graph.stations[station.id] = index;
       }
       console.log(`snapped ${Object.keys(graph.stations).length}/${schedule.stations.size} stations within ${args.maxSnapM} m`);
+      const ratio = Object.keys(graph.stations).length / Math.max(1, schedule.stations.size);
+      if (ratio < 0.5) {
+        console.warn(
+          `WARNING: only ${(ratio * 100).toFixed(1)}% of GTFS stops snapped to the rail graph; most segments will use the straight-line fallback`,
+        );
+      }
     } catch (error) {
       console.warn(`no GTFS stations snapped: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -146,7 +154,11 @@ async function main(): Promise<void> {
 
   mkdirSync(dirname(args.out), { recursive: true });
   writeFileSync(args.out, JSON.stringify(graph));
-  console.log(`wrote ${args.out}`);
+  // Route paths are only valid for the graph they were computed on. Drop the cache so a
+  // regenerated graph is not shadowed by synthetic/fixture routes.
+  const routesFile = resolve(dirname(args.out), 'rail-routes.json');
+  rmSync(routesFile, { force: true });
+  console.log(`wrote ${args.out} (cleared ${routesFile})`);
 }
 
 main().catch((error: unknown) => {

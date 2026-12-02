@@ -170,7 +170,11 @@ export class LiveTrains {
     if (this.geometry.has(segment.geomId) || this.pendingGeometry.has(segment.geomId)) return;
     this.pendingGeometry.add(segment.geomId);
     api
-      .geometry(segment.fromStopId, segment.toStopId)
+      .geometry(segment.fromStopId, segment.toStopId, {
+        shapeId: segment.shapeId ?? null,
+        fromDist: segment.fromDist ?? null,
+        toDist: segment.toDist ?? null,
+      })
       .then((result) => this.geometry.set(result.id, result))
       .catch(() => undefined)
       .finally(() => this.pendingGeometry.delete(segment.geomId));

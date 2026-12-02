@@ -29,6 +29,10 @@ export interface TrainSegment {
   geomId: string;
   approximate: boolean;
   lengthM: number;
+  /** GTFS shape and stop distances, so the browser can request the exact same geometry. */
+  shapeId?: string | null;
+  fromDist?: number | null;
+  toDist?: number | null;
 }
 
 export interface TrainView {

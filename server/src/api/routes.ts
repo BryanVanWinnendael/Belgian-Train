@@ -29,8 +29,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if (!store.schedule.stations.has(from) || !store.schedule.stations.has(to)) {
       return reply.code(404).send({ error: 'Unknown station' });
     }
+    const query = request.query as { shapeId?: string; fromDist?: string; toDist?: string };
+    const shapeId = query.shapeId || null;
+    const fromDist = query.fromDist ? Number(query.fromDist) : null;
+    const toDist = query.toDist ? Number(query.toDist) : null;
     reply.header('Cache-Control', 'public, max-age=86400');
-    const result = geometry.get(from, to);
+    const result = geometry.get(from, to, shapeId, fromDist, toDist);
     return {
       id: result.id,
       points: result.points,

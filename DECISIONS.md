@@ -180,6 +180,35 @@ Non-obvious choices made while building this app, and why.
   `scripts/qa-buildings.py` prints 20 landmark spot-checks and `merge-buildings.py` writes a QA
   report (counts per source, height histogram, flags for <2 m / >300 m).
 
+## M8 - Geometry diagnostics and the real rail graph
+
+- **Four bugs made most trains leave the rails.** (1) The engine resolved geometry with stateless
+  stop-pair ids while the client requested the pair id again, so unique segments overwrote each
+  other in the cache and the shape/dist arguments were dropped. (2) The geometry cache was
+  order-dependent. (3) The client requested geometry without the shape id and stop distances the
+  server used, so the browser could not reproduce the server's cut. (4) The shipped
+  `data/rail-graph.json` was the eight-node demo fixture, so almost every real stop failed to snap
+  and fell back to a straight line.
+- **Geometry ids are now shape-aware**: `from__to` plus `@s=<shape>&f=<fromDist>&t=<toDist>`, and the
+  API/client carry the same parameters. `getById` resolves an id without trusting cache order.
+- **The level is observable.** Startup logs shapes/graph presence, a loud warning when the graph is
+  missing or looks like the fixture, and each unique segment logs `shape|osm|straight`, points,
+  length and totals. Failed snaps log stop id/name and nearest-node distance; disconnected pairs log
+  both component sizes. `GEOMETRY_MODE=shape|osm|straight` forces a level for screenshots and tests.
+- **The real Belgium graph is a build artifact, not source.** OpenStreetMap via Overpass JSON (the
+  Geofabrik PBF download was slow; `scripts/osm-pbf-to-rail-json.py` with pyosmium is the
+  reproducible PBF path) gives 29 397 routable ways, 323 998 nodes, 328 073 edges and 2767/2819
+  stations snapped. `data/` stays gitignored, so a deploy must build or mount it.
+- **`scripts/geometry-debug.ts`** prints level, length, points, approximate flag, snap distance and
+  components for any stop pair and can export GeoJSON. `scripts/build-rail-graph.ts` reads the input
+  once, keeps sidings in the drawn rail layer but excludes them from routing, warns below 50% snap
+  coverage, and clears `rail-routes.json` when a new graph is written.
+- **The real SNCB feed has no `shapes.txt` and no `shape_dist_traveled`**, so production geometry is
+  the OSM graph. `shapes.txt` remains the first choice when a feed does provide it.
+- **Before/after evidence**: `docs/screenshots/geometry-before.jpg` (forced straight line, marker and
+  trail off the track west of Mechelen) and `geometry-after.jpg` (OSM path through Mechelen). The
+  Brussels–Antwerp API returns 2 points/42.8 km/approximate versus 983 points/47.5 km/exact.
+
 - **`npm audit --omit=dev` reports 14 vulnerabilities, all transitive through deck.gl.** The reachable ones
   are `fflate@0.7.4` inside `@loaders.gl/compression` and `image-size@0.7.4` inside
   `texture-compressor`; both are only invoked for compressed/texture assets we never load, and the
