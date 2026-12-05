@@ -157,7 +157,7 @@ attribution is the compact “i” bottom-right; the data attribution is in the 
   the train composition, and a note when the route is an approximate straight line.
 - **Follow** keeps the camera on the selected train; dragging the map turns follow off.
 - **Layers** toggles stations, rail lines, train labels, 3D buildings, the selected route highlight and
-  the optional OpenRailwayMap overlay.
+  the OpenRailwayMap overlay (on by default; toggle it in the layers menu).
 
 ## Rail composition (iRail)
 

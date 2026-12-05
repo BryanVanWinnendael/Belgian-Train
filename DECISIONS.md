@@ -160,7 +160,9 @@ Non-obvious choices made while building this app, and why.
 - **Basemap tuning is applied at runtime, not by forking the style.** `applyBasemapTuning` lowers
   road/tunnel/bridge opacity and hides POI labels while keeping station and place labels. A "Rail
   focus" toggle (on by default) and an optional dark mode are exposed in the header.
-- **OpenRailwayMap overlay is off by default** and uses `tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`
+- **OpenRailwayMap overlay is on by default** (user request; layer toggle turns it off), drawn under
+  the labels. A "Street & place names" toggle hides basemap labels except cities and countries;
+  station labels stay. The overlay uses `tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`
   with a 256 px tile size; attribution is added through the source. A README warning covers the
   unverified public tile server usage policy.
 - **Building heights use a hybrid pipeline.** Overture Maps (release 2026-11-18.0) is the quick win:

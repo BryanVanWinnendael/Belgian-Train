@@ -230,25 +230,13 @@ function addBuildings(map: MapLibreMap): void {
   );
 }
 
-/** Buildings only when the camera is pitched or zoomed in far enough. */
-export function updateBuildingVisibility(map: MapLibreMap): void {
-  const show = map.getPitch() >= 10 || map.getZoom() >= 14.5;
-  for (const id of ['building-3d', 'buildings-3d', '3d-buildings']) {
-    if (!map.getLayer(id)) continue;
-    try {
-      map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
-    } catch {
-      /* style may be loading */
-    }
-  }
-}
-
 /** Hide the basemap's own rail layers so tracks are not drawn twice. */
 export function hideLibertyRails(map: MapLibreMap): void {
   const style = map.getStyle();
   if (!style?.layers) return;
   for (const layer of style.layers) {
-    if (layer.id.toLowerCase().includes('rail')) {
+    // Only the basemap's own transportation rails: our rail-lines and OpenRailwayMap layers also say "rail".
+    if ('source-layer' in layer && layer['source-layer'] === 'transportation' && layer.id.toLowerCase().includes('rail')) {
       try {
         map.setLayoutProperty(layer.id, 'visibility', 'none');
       } catch {
@@ -372,7 +360,21 @@ export function addOpenRailwayMapOverlay(
     bounds,
     attribution: '© OpenStreetMap contributors, OpenRailwayMap (CC-BY-SA 2.0)',
   });
-  map.addLayer({ id: 'openrailwaymap', type: 'raster', source: 'openrailwaymap', paint: { 'raster-opacity': 0.65 } });
+  // Under the labels, so place and station names stay readable over the tracks.
+  const firstSymbol = map.getStyle()?.layers?.find((layer) => layer.type === 'symbol')?.id;
+  map.addLayer({ id: 'openrailwaymap', type: 'raster', source: 'openrailwaymap', paint: { 'raster-opacity': 0.65 } }, firstSymbol);
+}
+
+/** Basemap labels kept when street and place names are off: only big cities and countries. */
+const KEEP_LABELS = /^label_(city|city_capital|country_\d)$/;
+
+/** Shows or hides the basemap's road, POI, water, town and village labels. Station labels are ours and stay. */
+export function setBasemapLabels(map: MapLibreMap, visible: boolean): void {
+  for (const layer of map.getStyle()?.layers ?? []) {
+    // Basemap symbols are the vector-tile ones; station labels come from a GeoJSON source.
+    if (layer.type !== 'symbol' || !('source-layer' in layer) || KEEP_LABELS.test(layer.id)) continue;
+    map.setLayoutProperty(layer.id, 'visibility', visible ? 'visible' : 'none');
+  }
 }
 
 export function removeOpenRailwayMapOverlay(map: MapLibreMap): void {

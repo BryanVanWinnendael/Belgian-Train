@@ -15,13 +15,13 @@ import { api, type AppConfig } from './api.js';
 import {
   createMap,
   enforceMapView,
-  updateBuildingVisibility,
   updateMinZoom,
   TerrainElevation,
   addRailLayer,
   addBuildingLayer,
   addOpenRailwayMapOverlay,
   removeOpenRailwayMapOverlay,
+  setBasemapLabels,
   setDarkMode,
   setRailVisibility,
   hideLibertyRails,
@@ -80,7 +80,8 @@ app.innerHTML = `
         <label><input type="checkbox" data-layer="labels" checked /> Train labels</label>
         <label><input type="checkbox" data-layer="buildings" checked /> 3D buildings</label>
         <label><input type="checkbox" data-layer="trails" /> Highlight route</label>
-        <label><input type="checkbox" data-layer="orm" /> OpenRailwayMap</label>
+        <label><input type="checkbox" data-layer="orm" checked /> OpenRailwayMap</label>
+        <label><input type="checkbox" data-layer="basemap-labels" checked /> Street &amp; place names</label>
       </div>
     </div>
     <button id="locate" class="control" type="button" aria-label="Locate me">
@@ -176,6 +177,8 @@ let followId: string | null = null;
 let knownCategories = '';
 let lastListHtml = '';
 let buildingsEnabled = true;
+let ormEnabled = true;
+let basemapLabels = true;
 let viewportTimer: number | null = null;
 let decoder = new TrainDecoder();
 const detailCache = new Map<string, TrainDetail>();
@@ -698,12 +701,14 @@ async function boot(): Promise<void> {
 
   const reloadOverlays = (): void => {
     hideLibertyRails(map);
-    updateBuildingVisibility(map);
     if (config?.railLinesUrl) void addRailLayer(map, config.railLinesUrl, config.mapBounds, mapOptions?.dark ?? false);
     if (config?.buildingTilesUrl) addBuildingLayer(map, config.buildingTilesUrl, config.mapBounds);
     if (stations.length > 0 && stationLayer) stationLayer.attach(stations);
-    if (buildingsEnabled) updateBuildingVisibility(map);
-    else setBuildingsVisible(false);
+    // Buildings follow only the layer toggle; their minzoom keeps them off at country zoom.
+    setBuildingsVisible(buildingsEnabled);
+    // The dark-mode switch replaces the style, so the overlay and label choice are reapplied.
+    if (ormEnabled && config) addOpenRailwayMapOverlay(map, config.openRailwayMapStyle || 'standard', config.openRailwayMapTileSize, config.mapBounds);
+    setBasemapLabels(map, basemapLabels);
   };
   // Later style loads come from the dark-mode switch.
   map.on('style.load', reloadOverlays);
@@ -728,7 +733,6 @@ async function boot(): Promise<void> {
   const onMapLoad = (): void => {
     live!.attach();
     reloadOverlays();
-    updateBuildingVisibility(map);
     loading.remove();
     updateMapPadding();
     followLoop();
@@ -793,7 +797,11 @@ async function boot(): Promise<void> {
     else if (layer === 'buildings') {
       buildingsEnabled = input.checked;
       setBuildingsVisible(input.checked);
+    } else if (layer === 'basemap-labels') {
+      basemapLabels = input.checked;
+      setBasemapLabels(mapInstance, input.checked);
     } else if (layer === 'orm') {
+      ormEnabled = input.checked;
       if (input.checked) addOpenRailwayMapOverlay(mapInstance, config.openRailwayMapStyle || 'standard', config.openRailwayMapTileSize, config.mapBounds);
       else removeOpenRailwayMapOverlay(mapInstance);
     }

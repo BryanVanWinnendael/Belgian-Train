@@ -36,8 +36,10 @@ export class StationLayer {
 
   attach(stations: Station[]): void {
     this.data = stations;
+    // isStyleLoaded() is also false while tiles stream in, after style.load has already
+    // fired, so waiting for style.load could wait forever. idle always comes.
     if (!this.map.isStyleLoaded()) {
-      this.map.once('style.load', () => this.attach(stations));
+      this.map.once('idle', () => this.attach(stations));
       return;
     }
     const geojson = {
