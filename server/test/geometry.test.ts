@@ -3,12 +3,53 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { parseOsmXml, parseOverpassJson } from '../src/geometry/osm.js';
-import { nearestNode, shortestPath, type RailGraph } from '../src/geometry/railGraph.js';
+import { bridgeGaps, graphFromWays, nearestNode, nodesWithin, shortestPath, type RailGraph } from '../src/geometry/railGraph.js';
 import { GeometryService } from '../src/geometry/service.js';
 import type { Trip } from '../src/irail/types.js';
 import { graphFixture, shortSchedule, tempDataDir } from './helpers.js';
 
 const osm = readFileSync('fixtures/rail.osm', 'utf8');
+
+describe('bridgeGaps', () => {
+  // ~0.00001° lat ≈ 1.1 m. Way A ends 3 m short of way B; way C runs parallel to A, 4.5 m away.
+  const a = { coords: [[50, 4], [50.001, 4]] as Array<[number, number]> };
+  const b = { coords: [[50.001027, 4], [50.002, 4]] as Array<[number, number]> };
+  const c = { coords: [[50, 4.000063], [50.002, 4.000063]] as Array<[number, number]> };
+
+  it('links a track end to a nearby island so routing goes through', () => {
+    const { nodes, edges } = graphFromWays([a, b]);
+    const graph: RailGraph = { nodes, edges, stations: {} };
+    expect(shortestPath(graph, 0, 3)).toBeNull();
+    expect(bridgeGaps(nodes, edges)).toBe(1);
+    expect(shortestPath({ nodes, edges, stations: {} }, 0, 3)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('never adds a crossover inside one connected network or beyond the limit', () => {
+    // A and C share a start node via a short link, so they are one component already.
+    const link = { coords: [[50, 4], [50, 4.000063]] as Array<[number, number]> };
+    const { nodes, edges } = graphFromWays([a, c, link]);
+    const before = edges.length;
+    expect(bridgeGaps(nodes, edges)).toBe(0);
+    expect(edges.length).toBe(before);
+    const far = graphFromWays([a, { coords: [[50.0016, 4], [50.002, 4]] }]);
+    expect(bridgeGaps(far.nodes, far.edges)).toBe(0);
+  });
+});
+
+describe('shortestPath with candidate sets', () => {
+  it('starts on the near track instead of detouring via a far crossover', () => {
+    // Two parallel tracks 5 m apart, joined only at the far end (1 km away).
+    const east = { coords: [[50, 4.00007], [50.009, 4.00007], [50.009, 4]] as Array<[number, number]> };
+    const west = { coords: [[50, 4], [50.001, 4], [50.009, 4]] as Array<[number, number]> };
+    const { nodes, edges } = graphFromWays([east, west]);
+    const graph: RailGraph = { nodes, edges, stations: {} };
+    const eastStart = 0;
+    const westMid = nodes.findIndex(([lat, lon]) => lat === 50.001 && lon === 4);
+    expect(shortestPath(graph, eastStart, westMid)!.length).toBeGreaterThan(3); // detour
+    const sources = nodesWithin(nodes, nodes[eastStart]!, 30);
+    expect(shortestPath(graph, sources, westMid)).toHaveLength(2); // west start → west mid
+  });
+});
 
 describe('OSM import', () => {
   it('parses rail ways from OSM XML and ignores abandoned lines', () => {

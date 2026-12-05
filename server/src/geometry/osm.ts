@@ -16,9 +16,14 @@ export function isRailLine(tags: Record<string, string>): boolean {
   return true;
 }
 
-/** Railway ways we can route trains over. Disused/abandoned lines and sidings/yards/spurs are excluded. */
+/**
+ * Railway ways SNCB trains can run on: `railway=rail` only. Metro, tram and light rail are drawn
+ * but never routed: Brussels metro runs under Simonis and Brussel-West, and stations snapping to it
+ * sent trains along metro and tram lines beside the real track. Disused/abandoned lines and
+ * sidings/yards/spurs are excluded too.
+ */
 export function isRoutableRail(tags: Record<string, string>): boolean {
-  if (!isRailLine(tags)) return false;
+  if (!isRailLine(tags) || tags.railway !== 'rail') return false;
   const service = tags.service ?? '';
   return service !== 'yard' && service !== 'siding' && service !== 'spur';
 }

@@ -16,7 +16,7 @@ import { dirname, extname, resolve } from 'node:path';
 import { loadConfig } from '../server/src/config.js';
 import { geometryCachePath } from '../server/src/geometry/codec.js';
 import { isRoutableRail, parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
-import { graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
+import { bridgeGaps, graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
 import { loadStations } from './irail-data.js';
 
 interface Args {
@@ -110,7 +110,8 @@ async function main(): Promise<void> {
   if (ways.length === 0) throw new Error('no routable railway ways found in the input');
 
   const { nodes, edges } = graphFromWays(ways);
-  console.log(`ways=${allWays.length} routable=${ways.length} nodes=${nodes.length} edges=${edges.length}`);
+  const bridged = bridgeGaps(nodes, edges);
+  console.log(`ways=${allWays.length} routable=${ways.length} nodes=${nodes.length} edges=${edges.length} (${bridged} gap links)`);
 
   // Export all rail lines (including sidings/yards) as GeoJSON for the map layer.
   if (args.linesOut) {

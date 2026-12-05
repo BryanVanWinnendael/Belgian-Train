@@ -81,18 +81,28 @@ history before `bb898b6`).
   `approximate`, and the UI says so instead of pretending a straight line is a track.
   `GEOMETRY_MODE=straight` forces it for screenshots and debugging (default `auto`).
 - **The graph is undirected and deduplicated by coordinate** (6-decimal key merges the shared
-  endpoints of adjacent OSM ways). Only `railway=rail|light_rail|subway|tram|narrow_gauge|monorail` is
-  routable; yards, sidings, spurs and disused lines are excluded from routing but kept in the drawn
-  rail layer. Dijkstra uses a binary heap.
+  endpoints of adjacent OSM ways). Only `railway=rail` is routable: metro, tram and light rail run
+  under or beside Brussels stations, and snapping to them sent trains along the wrong line. Those,
+  plus yards, sidings, spurs and disused lines, are still drawn in the rail layer. Dijkstra uses a
+  binary heap.
+- **Near-miss gaps are bridged at build time** (`bridgeGaps`): OSM tracks that meet without sharing a
+  node left Oostende, Brussel-West and Charleroi-Ouest as islands. A track end is linked to the
+  nearest node of a *different* component within 50 m, so one network never gets fake crossovers.
 - **Stations snap to the nearest graph node within `MAX_SNAP_DISTANCE_M`** (default 300 m); beyond
-  that the pair falls back to a straight line.
+  that the pair falls back to a straight line. Routing then starts and ends on any node within 30 m
+  of the snapped node (multi-source/multi-target Dijkstra), so a station snapped to the far track of
+  a double-track line doesn't detour to the next crossover and back (Simonis→Brussel-West was 5.2 km,
+  now 1.7 km).
+- **The graph covers Belgium only** (Overpass bbox `49.4,2.5,51.6,6.5`). Sections abroad (Paris,
+  the Netherlands, Köln/Aachen, Lille, northern Luxembourg) are still straight and marked
+  approximate.
 - **Segments are keyed by station pair** (`geometryId(from, to)`), one rail alignment per pair.
   Routed pairs persist in `data/cache/geometry.bin`, which only grows because station ids are stable.
   New trips are routed (`warmTrip`) before they are published, so Dijkstra never runs on the tick.
 - **The real Belgium graph is a build artifact, not source.** `data/` is gitignored, so a deploy must
   build or mount it. Built from Overpass JSON (or a Geofabrik PBF via `scripts/osm-pbf-to-rail-json.py`;
-  PBF is not parsed in-process, which avoids a native dependency): ~29k routable ways, ~324k nodes,
-  ~2.8k stations snapped.
+  PBF is not parsed in-process, which avoids a native dependency): ~24k routable ways, ~263k nodes,
+  one connected component holding every snapped station.
 - **The level is observable.** Startup logs graph presence (loudly when missing or the tiny fixture);
   each new segment logs its level, points, length and totals; failed snaps log the station and the
   nearest-node distance; disconnected pairs log both component sizes. `scripts/geometry-debug.ts`

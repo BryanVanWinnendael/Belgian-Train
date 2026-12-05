@@ -44,6 +44,59 @@ export function graphFromWays(ways: WayGeometry[]): { nodes: Node[]; edges: Edge
   return { nodes, edges };
 }
 
+/**
+ * Joins near-miss gaps in OSM: two tracks that meet on the ground but not at a shared node leave
+ * whole areas (Oostende, Brussel-West, Charleroi-Ouest) as islands, and every train into them fell
+ * back to a straight line. A track end (degree 1) is linked to the nearest node of a *different*
+ * component within `maxGapM` (Oostende's only link is 32 m), so parallel tracks of one network never
+ * get fake crossovers.
+ * Returns the number of links added.
+ */
+export function bridgeGaps(nodes: Node[], edges: Edge[], maxGapM = 50): number {
+  const parent = Int32Array.from({ length: nodes.length }, (_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
+    }
+    return x;
+  };
+  const degree = new Uint32Array(nodes.length);
+  for (const [a, b] of edges) {
+    degree[a] = degree[a]! + 1;
+    degree[b] = degree[b]! + 1;
+    parent[find(a)] = find(b);
+  }
+  const grid = gridFor(nodes);
+  let added = 0;
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (degree[i] !== 1) continue;
+    const point = nodes[i]!;
+    const latCell = Math.floor(point[0] / GRID_CELL_DEG);
+    const lonCell = Math.floor(point[1] / GRID_CELL_DEG);
+    let best = -1;
+    let bestDistance = maxGapM;
+    for (let dLat = -1; dLat <= 1; dLat += 1) {
+      for (let dLon = -1; dLon <= 1; dLon += 1) {
+        for (const j of grid.get(`${latCell + dLat},${lonCell + dLon}`) ?? []) {
+          if (find(j) === find(i)) continue;
+          const node = nodes[j]!;
+          const d = distanceM({ lat: point[0], lon: point[1] }, { lat: node[0], lon: node[1] });
+          if (d <= bestDistance) {
+            bestDistance = d;
+            best = j;
+          }
+        }
+      }
+    }
+    if (best < 0) continue;
+    edges.push([i, best, bestDistance]);
+    parent[find(i)] = find(best);
+    added += 1;
+  }
+  return added;
+}
+
 /** Nearest node and its distance, even when it is farther away than any snap threshold. */
 export function nearestNodeInfo(nodes: Node[], point: Node): { index: number; distanceM: number } {
   let best = -1;
@@ -204,17 +257,47 @@ class MinHeap {
   }
 }
 
-/** Dijkstra over the undirected rail graph. Returns node indices, or null when unreachable. */
-export function shortestPath(graph: RailGraph, from: number, to: number): number[] | null {
-  if (from === to) return [from];
+/** Every node within `radiusM` of `point` (grid lookup), nearest first. */
+export function nodesWithin(nodes: Node[], point: Node, radiusM: number): number[] {
+  const grid = gridFor(nodes);
+  const latCell = Math.floor(point[0] / GRID_CELL_DEG);
+  const lonCell = Math.floor(point[1] / GRID_CELL_DEG);
+  const found: Array<[number, number]> = [];
+  for (let dLat = -1; dLat <= 1; dLat += 1) {
+    for (let dLon = -1; dLon <= 1; dLon += 1) {
+      for (const index of grid.get(`${latCell + dLat},${lonCell + dLon}`) ?? []) {
+        const node = nodes[index]!;
+        const d = distanceM({ lat: point[0], lon: point[1] }, { lat: node[0], lon: node[1] });
+        if (d <= radiusM) found.push([d, index]);
+      }
+    }
+  }
+  return found.sort((x, y) => x[0] - y[0]).map(([, index]) => index);
+}
+
+/**
+ * Dijkstra over the undirected rail graph. Returns node indices, or null when unreachable.
+ * `from`/`to` may be candidate sets (multi-source/multi-target): a station snapped to the far
+ * track of a double-track line would otherwise force a detour to the next crossover and back.
+ */
+export function shortestPath(graph: RailGraph, from: number | number[], to: number | number[]): number[] | null {
+  const sources = Array.isArray(from) ? from : [from];
+  const targets = new Set(Array.isArray(to) ? to : [to]);
+  const shared = sources.find((node) => targets.has(node));
+  if (shared !== undefined) return [shared];
   const adjacency = adjacencyOf(graph);
-  const distances = new Map<number, number>([[from, 0]]);
+  const distances = new Map<number, number>(sources.map((node) => [node, 0]));
   const previous = new Map<number, number>();
   const heap = new MinHeap();
-  heap.push([0, from]);
+  for (const node of sources) heap.push([0, node]);
+  let reached: number | undefined;
   while (heap.size > 0) {
     const [distance, node] = heap.pop()!;
-    if (node === to) break;
+    if (distance > (distances.get(node) ?? Number.POSITIVE_INFINITY)) continue;
+    if (targets.has(node)) {
+      reached = node;
+      break;
+    }
     if (distance > (distances.get(node) ?? Number.POSITIVE_INFINITY)) continue;
     for (const [next, weight] of adjacency.get(node) ?? []) {
       const candidate = distance + weight;
@@ -225,14 +308,12 @@ export function shortestPath(graph: RailGraph, from: number, to: number): number
       }
     }
   }
-  if (!distances.has(to)) return null;
+  if (reached === undefined) return null;
   const path: number[] = [];
-  let cursor: number | undefined = to;
+  let cursor: number | undefined = reached;
   while (cursor !== undefined) {
     path.push(cursor);
-    if (cursor === from) break;
     cursor = previous.get(cursor);
   }
-  const ordered = path.reverse();
-  return ordered[0] === from ? ordered : null;
+  return path.reverse();
 }

@@ -244,8 +244,9 @@ python scripts/osm-pbf-to-rail-json.py data/belgium-latest.osm.pbf data/rail-bel
 
 The build prints way/node/edge counts and the snapped-station ratio, warns below 50% (stations
 abroad in the iRail list never snap), and deletes the stale `data/cache/geometry.bin`, since routes
-are only valid for the graph they were computed on. Only routable `railway=*` lines are routed over;
-yards, sidings, spurs and abandoned lines are excluded from the graph (but kept in
+are only valid for the graph they were computed on. Only `railway=rail` is routed over, and track
+ends within 50 m of another component are linked (the count is printed as "gap links"). Metro, tram,
+light rail, yards, sidings, spurs and abandoned lines are excluded from the graph (but kept in
 `rail-lines.geojson` for drawing). After a new graph, `npm run build:geometry` re-routes every
 station pair of the trips in `data/irail-trips.json` ahead of time.
 

@@ -8,10 +8,14 @@ import { decodeGeometryCache, encodeGeometryCache, geometryCachePath } from './c
 import {
   componentsOf,
   nearestNodeInfo,
+  nodesWithin,
   shortestPath,
   type Node as GraphNode,
   type RailGraph,
 } from './railGraph.js';
+
+/** Parallel tracks at a station are 4–20 m apart; 30 m covers them without reaching other lines. */
+const SNAP_CANDIDATE_M = 30;
 
 export type GeometryLevel = 'osm' | 'straight';
 
@@ -306,7 +310,10 @@ export class GeometryService {
       this.logSnapFailure(to, b, toNode);
       return undefined;
     }
-    const path = shortestPath(graph, fromNode.index, toNode.index);
+    // Any track within SNAP_CANDIDATE_M of the snapped node may start/end the route, so a station
+    // snapped to the far track of a double-track line doesn't detour to a crossover and back.
+    const candidates = (index: number) => nodesWithin(graph.nodes, graph.nodes[index]!, SNAP_CANDIDATE_M);
+    const path = shortestPath(graph, candidates(fromNode.index), candidates(toNode.index));
     if (!path || path.length < 2) {
       const components = componentsOf(graph);
       const fromComponent = components.component[fromNode.index] ?? -1;
