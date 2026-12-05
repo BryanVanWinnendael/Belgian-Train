@@ -2,105 +2,250 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import {
+  TrainDecoder,
   epochToLocalTime,
-  gtfsSecondsToEpoch,
+  serviceSecondsToEpoch,
+  type CompactServerMessage,
   type Health,
-  type ServerMessage,
+  type Station,
   type TrainDetail,
   type TrainView,
 } from '@belgiantrain/shared';
 import { api, type AppConfig } from './api.js';
-import { createMap, setProjection, TerrainElevation, applyBasemapTuning, addRailLayer, addBuildingLayer, addOpenRailwayMapOverlay, removeOpenRailwayMapOverlay, setDarkMode, hideLibertyRails, type ProjectionMode } from './map.js';
-import { LiveTrains } from './trains.js';
+import {
+  createMap,
+  enforceMapView,
+  updateBuildingVisibility,
+  updateMinZoom,
+  TerrainElevation,
+  addRailLayer,
+  addBuildingLayer,
+  addOpenRailwayMapOverlay,
+  removeOpenRailwayMapOverlay,
+  setDarkMode,
+  setRailVisibility,
+  hideLibertyRails,
+  type MapOptions,
+} from './map.js';
+import { lineHex } from './colors.js';
+import { perf } from './perf.js';
+import type { LiveTrains } from './trains.js';
+import type { StationLayer } from './stations.js';
+import { lightPalette } from './style/palette.light.js';
+import { darkPalette } from './style/palette.dark.js';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-title">Live Belgian Trains</span>
-      <span class="brand-sub">estimated positions · not GPS</span>
-    </div>
-    <div class="controls">
-      <span id="mode" class="pill">connecting…</span>
-      <span id="freshness" class="pill">…</span>
-      <span id="count" class="pill">…</span>
-      <button id="rail-focus" class="button" type="button" aria-pressed="true">Rail focus</button>
-      <button id="dark-mode" class="button" type="button" aria-pressed="false">Dark</button>
-      <button id="orm" class="button" type="button" aria-pressed="false">OpenRailwayMap</button>
-      <button id="projection" class="button" type="button">Mercator view</button>
-    </div>
-  </header>
   <div id="map" class="map"></div>
-  <aside class="panel" id="panel">
+
+  <div class="count-pill" id="count-pill">
+    <span class="count-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v11a3 3 0 0 1-2 2.8V20a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H9v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-1.2A3 3 0 0 1 4 16V5a2 2 0 0 1 2-2Zm1 3v5h10V6H7Zm1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/></svg>
+    </span>
+    <button id="count-toggle" class="count-toggle" type="button" aria-expanded="false" aria-controls="filter-panel">
+      <span id="count">connecting…</span>
+      <svg class="chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="m4 6 4 4 4-4"/></svg>
+    </button>
+  </div>
+
+  <div id="filter-panel" class="filter-panel" hidden>
     <label class="search">
-      <span class="sr-only">Search trains</span>
-      <input id="search" type="search" placeholder="Search train, headsign, station…" autocomplete="off" />
+      <span class="sr-only">Search trains or stations</span>
+      <input id="search" type="search" placeholder="Train number or station…" autocomplete="off" />
     </label>
-    <div class="filters">
-      <div id="category-filters" class="chips" role="group" aria-label="Filter by category"></div>
-      <div id="delay-filters" class="chips" role="group" aria-label="Filter by delay"></div>
-    </div>
+    <div id="category-filters" class="filter-list" role="group" aria-label="Filter by category"></div>
+    <label class="switch-row">
+      <span>Delayed only</span>
+      <input id="delayed-only" type="checkbox" role="switch" />
+    </label>
     <ul id="train-list" class="train-list"></ul>
     <p id="empty" class="empty" hidden>No trains match these filters.</p>
-  </aside>
-  <aside id="detail" class="detail" hidden>
-    <div class="detail-head">
-      <div class="detail-title">
-        <span id="detail-label" class="detail-label"></span>
-        <span id="detail-headsign" class="detail-headsign"></span>
+  </div>
+
+  <div class="control-stack" role="toolbar" aria-label="Map controls">
+    <button id="compass" class="control" type="button" aria-label="Reset bearing and pitch">
+      <span id="compass-needle" class="compass-needle" aria-hidden="true">▲</span>
+    </button>
+    <button id="dimension" class="control text-control" type="button" aria-label="Toggle 2D or 3D">3D</button>
+    <button id="dark-mode" class="control" type="button" aria-label="Toggle dark mode" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+    </button>
+    <div class="control-wrap">
+      <button id="layers" class="control" type="button" aria-label="Map layers" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="m12 3 9 5-9 5-9-5 9-5Zm-7.6 8.2L12 15l7.6-3.8L21 12l-9 5-9-5 1.4-.8Zm0 4L12 19l7.6-3.8L21 16l-9 5-9-5 1.4-.8Z"/></svg>
+      </button>
+      <div id="layers-menu" class="layers-menu" hidden>
+        <label><input type="checkbox" data-layer="stations" checked /> Stations</label>
+        <label><input type="checkbox" data-layer="rails" checked /> Rail lines</label>
+        <label><input type="checkbox" data-layer="labels" checked /> Train labels</label>
+        <label><input type="checkbox" data-layer="buildings" checked /> 3D buildings</label>
+        <label><input type="checkbox" data-layer="trails" /> Highlight route</label>
+        <label><input type="checkbox" data-layer="orm" /> OpenRailwayMap</label>
       </div>
+    </div>
+    <button id="locate" class="control" type="button" aria-label="Locate me">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.9 3h-1.9a7 7 0 0 0-6-6V3a1 1 0 1 0-2 0v2a7 7 0 0 0-6 6H3a1 1 0 1 0 0 2h2a7 7 0 0 0 6 6v2a1 1 0 1 0 2 0v-2a7 7 0 0 0 6-6h1.9a1 1 0 1 0 0-2Zm-8.9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z"/></svg>
+    </button>
+    <button id="fullscreen" class="control" type="button" aria-label="Toggle fullscreen">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z"/></svg>
+    </button>
+    <button id="zoom-in" class="control" type="button" aria-label="Zoom in">+</button>
+    <button id="zoom-out" class="control" type="button" aria-label="Zoom out">−</button>
+  </div>
+
+  <aside id="detail" class="detail" hidden aria-live="polite">
+    <div class="detail-head">
+      <span id="detail-badge" class="line-badge"></span>
+      <span id="detail-number" class="detail-number"></span>
+      <span class="live-dot" aria-hidden="true"></span>
       <div class="detail-actions">
         <button id="follow" class="button" type="button">Follow</button>
         <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
       </div>
     </div>
+    <div id="detail-dest" class="detail-dest">
+      <span class="detail-arrow" aria-hidden="true">→</span>
+      <span id="detail-headsign" class="detail-headsign"></span>
+    </div>
     <div id="detail-meta" class="detail-meta"></div>
     <ol id="detail-stops" class="stops"></ol>
+    <button id="detail-more" class="detail-more" type="button" hidden></button>
     <p id="detail-note" class="detail-note"></p>
+    <p id="detail-source" class="detail-source"></p>
   </aside>
+
   <footer class="footer">
+    <span class="footer-status"><span id="mode">connecting…</span> · <span id="freshness">…</span></span>
     <span id="attribution">Source: SNCB/NMBS - Open Data</span>
+    <span class="trains-scope">Trains: Belgium (SNCB/NMBS)</span>
     <span class="estimate">Positions and speeds are estimated from the timetable plus real-time delays.</span>
   </footer>
-  <div id="loading" class="loading">Loading map…</div>`;
+  <div id="loading" class="loading">Loading map…</div>
+  <div id="debug" class="debug" hidden></div>`;
 
 const loading = document.querySelector<HTMLDivElement>('#loading')!;
 const modePill = document.querySelector<HTMLSpanElement>('#mode')!;
 const freshnessPill = document.querySelector<HTMLSpanElement>('#freshness')!;
-const countPill = document.querySelector<HTMLSpanElement>('#count')!;
+const countText = document.querySelector<HTMLSpanElement>('#count')!;
 const attribution = document.querySelector<HTMLSpanElement>('#attribution')!;
-const projectionButton = document.querySelector<HTMLButtonElement>('#projection')!;
-const railFocusButton = document.querySelector<HTMLButtonElement>('#rail-focus')!;
-const darkModeButton = document.querySelector<HTMLButtonElement>('#dark-mode')!;
-const ormButton = document.querySelector<HTMLButtonElement>('#orm')!;
+const countToggle = document.querySelector<HTMLButtonElement>('#count-toggle')!;
+const filterPanel = document.querySelector<HTMLDivElement>('#filter-panel')!;
 const searchInput = document.querySelector<HTMLInputElement>('#search')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
-const delayFilters = document.querySelector<HTMLDivElement>('#delay-filters')!;
+const delayedOnly = document.querySelector<HTMLInputElement>('#delayed-only')!;
 const trainList = document.querySelector<HTMLUListElement>('#train-list')!;
 const emptyNote = document.querySelector<HTMLParagraphElement>('#empty')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
-const detailLabel = document.querySelector<HTMLSpanElement>('#detail-label')!;
+const detailBadge = document.querySelector<HTMLSpanElement>('#detail-badge')!;
+const detailNumber = document.querySelector<HTMLSpanElement>('#detail-number')!;
 const detailHeadsign = document.querySelector<HTMLSpanElement>('#detail-headsign')!;
 const detailMeta = document.querySelector<HTMLDivElement>('#detail-meta')!;
 const detailStops = document.querySelector<HTMLOListElement>('#detail-stops')!;
+const detailMore = document.querySelector<HTMLButtonElement>('#detail-more')!;
 const detailNote = document.querySelector<HTMLParagraphElement>('#detail-note')!;
+const detailSource = document.querySelector<HTMLParagraphElement>('#detail-source')!;
 const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
 const closeDetailButton = document.querySelector<HTMLButtonElement>('#close-detail')!;
-
-type DelayFilter = 'all' | 'on-time' | 'delayed';
+const compass = document.querySelector<HTMLButtonElement>('#compass')!;
+const compassNeedle = document.querySelector<HTMLSpanElement>('#compass-needle')!;
+const dimensionButton = document.querySelector<HTMLButtonElement>('#dimension')!;
+const darkButton = document.querySelector<HTMLButtonElement>('#dark-mode')!;
+const layersButton = document.querySelector<HTMLButtonElement>('#layers')!;
+const layersMenu = document.querySelector<HTMLDivElement>('#layers-menu')!;
+const locateButton = document.querySelector<HTMLButtonElement>('#locate')!;
+const fullscreenButton = document.querySelector<HTMLButtonElement>('#fullscreen')!;
+const zoomInButton = document.querySelector<HTMLButtonElement>('#zoom-in')!;
+const zoomOutButton = document.querySelector<HTMLButtonElement>('#zoom-out')!;
+const debugOverlay = document.querySelector<HTMLDivElement>('#debug')!;
 
 let config: AppConfig | null = null;
-let projection: ProjectionMode = 'globe';
+let mapOptions: MapOptions | null = null;
 let live: LiveTrains | null = null;
+let stationLayer: StationLayer | null = null;
 let mapInstance: MapLibreMap | null = null;
+let socket: WebSocket | null = null;
+let stations: Station[] = [];
 let searchText = '';
-let categoryFilter: string | null = null;
-let delayFilter: DelayFilter = 'all';
+const categoryStates = new Map<string, boolean>();
+let delayedFilter = false;
 let detailId: string | null = null;
 let detailRequest = 0;
+let lastDetail: TrainDetail | null = null;
+let stopsExpanded = false;
 let followId: string | null = null;
 let knownCategories = '';
 let lastListHtml = '';
+let buildingsEnabled = true;
+let viewportTimer: number | null = null;
+let decoder = new TrainDecoder();
+const detailCache = new Map<string, TrainDetail>();
+let detailAbort: AbortController | null = null;
+let hoverTimer: number | null = null;
+let centreTimer: number | null = null;
+let serverReady = true;
+
+function detailKey(id: string, serviceDate: string | undefined): string {
+  return `${id}|${serviceDate ?? ''}`;
+}
+
+/** Prefetched or previously opened detail, so a second click is instant. */
+function cachedDetail(id: string, serviceDate: string | undefined): TrainDetail | undefined {
+  return detailCache.get(detailKey(id, serviceDate));
+}
+
+function prefetchDetail(id: string | null): void {
+  if (!id || id === detailId) return;
+  const train = live?.get(id);
+  if (!train) return;
+  const key = detailKey(id, train.serviceDate);
+  if (detailCache.has(key)) return;
+  void api
+    .train(id, { window: true })
+    .then((detail) => {
+      if (!detailCache.has(key)) detailCache.set(key, detail);
+    })
+    .catch(() => undefined);
+}
+
+/** Hover only warms the detail cache once the map is close enough that trains are distinct. */
+function scheduleHoverPrefetch(id: string | null): void {
+  if (hoverTimer !== null) window.clearTimeout(hoverTimer);
+  if (!id) return;
+  hoverTimer = window.setTimeout(() => {
+    hoverTimer = null;
+    if (!mapInstance || mapInstance.getZoom() < 12) return;
+    prefetchDetail(id);
+  }, 120);
+}
+
+/**
+ * At street zoom the next click is most likely the train under the crosshair, so keep that
+ * detail warm. Every candidate is checked against the cache, so this sends at most one request
+ * per train and never touches the iRail rate limit (detail is served from the local schedule).
+ */
+function prefetchNearestToCentre(): void {
+  if (centreTimer !== null) window.clearTimeout(centreTimer);
+  centreTimer = window.setTimeout(() => {
+    centreTimer = null;
+    if (!mapInstance || !live || mapInstance.getZoom() < 12) return;
+    const centre = mapInstance.getCenter();
+    let best: string | null = null;
+    let bestDistance = Infinity;
+    for (const [id, position] of live.latest) {
+      const dx = position.lon - centre.lng;
+      const dy = position.lat - centre.lat;
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = id;
+      }
+    }
+    prefetchDetail(best);
+  }, 400);
+}
+
+const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const animationDuration = (): number => (reducedMotion() ? 0 : 600);
 
 function stationName(id: string | null): string {
   return (id && live?.stations.get(id)?.name) || id || '';
@@ -117,10 +262,14 @@ function delayClass(seconds: number): string {
   return 'ok';
 }
 
+function activeCategories(): Set<string> {
+  return new Set([...categoryStates.entries()].filter(([, enabled]) => enabled).map(([category]) => category));
+}
+
 function matches(train: TrainView): boolean {
-  if (categoryFilter && train.category !== categoryFilter) return false;
-  if (delayFilter === 'on-time' && train.delaySec >= 60) return false;
-  if (delayFilter === 'delayed' && train.delaySec < 60) return false;
+  const enabled = activeCategories();
+  if (enabled.size > 0 && !enabled.has(train.category)) return false;
+  if (delayedFilter && train.delaySec < 60) return false;
   const query = searchText.trim().toLowerCase();
   if (!query) return true;
   const haystack = [train.id, train.label, train.headsign, stationName(train.atStopId), stationName(train.nextStopId)];
@@ -130,37 +279,30 @@ function matches(train: TrainView): boolean {
 function applyFilter(): void {
   if (!live) return;
   live.filter = matches;
-  for (const button of filterButtons(categoryFilters)) {
-    button.setAttribute('aria-pressed', String(button.dataset.value === (categoryFilter ?? '')));
-  }
-  for (const button of filterButtons(delayFilters)) {
-    button.setAttribute('aria-pressed', String(button.dataset.value === delayFilter));
-  }
-}
-
-function filterButtons(container: HTMLElement): HTMLButtonElement[] {
-  return [...container.querySelectorAll<HTMLButtonElement>('button[data-value]')];
-}
-
-function chip(label: string, value: string, pressed: boolean): string {
-  return `<button class="chip" type="button" data-value="${value}" aria-pressed="${pressed}">${label}</button>`;
+  renderList();
 }
 
 function renderCategoryFilters(categories: string[]): void {
-  categoryFilters.innerHTML =
-    chip('All', '', categoryFilter === null) +
-    categories.map((category) => chip(category, category, categoryFilter === category)).join('');
+  const counts = new Map<string, number>();
+  for (const train of live?.list() ?? []) counts.set(train.category, (counts.get(train.category) ?? 0) + 1);
+  categoryFilters.innerHTML = categories
+    .map((category) => {
+      const enabled = categoryStates.get(category) ?? true;
+      return `<label class="filter-row">
+        <span class="filter-dot" style="background:${categoryColor(category)}"></span>
+        <span class="filter-name">${category}</span>
+        <span class="filter-count">${counts.get(category) ?? 0}</span>
+        <input type="checkbox" data-category="${category}" ${enabled ? 'checked' : ''} />
+      </label>`;
+    })
+    .join('');
 }
 
-function renderDelayFilters(): void {
-  const options: Array<[DelayFilter, string]> = [
-    ['all', 'Any delay'],
-    ['on-time', 'On time'],
-    ['delayed', 'Delayed'],
-  ];
-  delayFilters.innerHTML = options
-    .map(([value, label]) => chip(label, value, delayFilter === value))
-    .join('');
+function categoryColor(category: string): string {
+  const palette: Record<string, string> = {
+    IC: '#1f4e9c', S: '#2e8b57', P: '#e67e22', L: '#6b7a8f', T: '#3d6b8e',
+  };
+  return palette[category] ?? '#365f9c';
 }
 
 function renderList(): void {
@@ -180,8 +322,6 @@ function renderList(): void {
     </li>`,
     )
     .join('');
-  // Only touch the DOM when something changed: replacing the list every tick would
-  // flicker, steal focus and make rows impossible to click reliably.
   if (html !== lastListHtml) {
     trainList.innerHTML = html;
     lastListHtml = html;
@@ -196,81 +336,220 @@ function selectTrain(id: string | null, fly = true): void {
   updateMapPadding();
   if (!id) {
     detail.hidden = true;
+    lastDetail = null;
+    stopsExpanded = false;
     setFollowing(null);
-    renderList();
+    updateListSelection();
     return;
   }
+  perf.clickStart();
   const train = live?.get(id);
   if (!train) {
     detail.hidden = true;
     return;
   }
   detail.hidden = false;
-  renderList();
+  if (lastDetail?.id !== id) {
+    lastDetail = null;
+    stopsExpanded = false;
+    detailNote.textContent = '';
+    detailSource.textContent = '';
+    detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
+    detailMore.hidden = true;
+  }
+  // Fill the card from the in-memory train immediately; the stop list follows.
+  renderDetailBase(train);
+  perf.clickStep('detail-core', 'click-core');
+  const cached = cachedDetail(id, train.serviceDate);
+  if (cached) {
+    lastDetail = cached;
+    renderDetailBase(cached);
+    renderStops(cached);
+    renderDetailFooter(cached);
+    perf.clickStep('detail-stops', 'click-stops');
+  }
+  updateListSelection();
   void loadDetail(id, false);
+  void live?.selectedTrip(id).then((trip) => {
+    if (!trip || detailId !== id) return;
+    perf.clickStep('trip-geometry', 'click-geometry');
+  });
   if (fly) live?.flyTo(id);
 }
 
-/** Keeps the projected map centre visible above the mobile bottom sheets. */
-function updateMapPadding(): void {
-  if (!mapInstance) return;
-  const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const sheet = detailId ? 0.58 : 0.34;
-  mapInstance.setPadding({ bottom: mobile ? Math.round(window.innerHeight * sheet) + 30 : 0 });
-}
-
-async function loadDetail(id: string, quiet: boolean): Promise<void> {
-  const request = ++detailRequest;
-  try {
-    const train = await api.train(id);
-    if (request !== detailRequest || detailId !== id) return;
-    renderDetail(train);
-  } catch (error) {
-    if (quiet) return;
-    detailMeta.textContent = error instanceof Error ? error.message : String(error);
-    detailStops.innerHTML = '';
+/** Selection only toggles a class; it must not rebuild the list of every train. */
+function updateListSelection(): void {
+  for (const button of trainList.querySelectorAll<HTMLButtonElement>('button[data-id]')) {
+    button.classList.toggle('is-selected', button.dataset.id === detailId);
   }
 }
 
-function renderDetail(train: TrainDetail): void {
-  detailLabel.textContent = train.label;
-  detailHeadsign.textContent = train.headsign;
-  const state = train.cancelled ? 'cancelled' : train.state === 'AT_STATION' ? 'at station' : 'moving';
+function updateMapPadding(): void {
+  if (!mapInstance) return;
+  const mobile = window.matchMedia('(max-width: 760px)').matches;
+  const sheet = detailId ? 0.58 : 0;
+  mapInstance.setPadding({
+    bottom: mobile ? Math.round(window.innerHeight * sheet) + 40 : 0,
+    // Keep the selected train out from under the floating card.
+    right: !mobile && detailId ? 392 : 0,
+  });
+}
+
+async function loadDetail(id: string, quiet: boolean, all = false): Promise<void> {
+  const request = ++detailRequest;
+  detailAbort?.abort();
+  const controller = new AbortController();
+  detailAbort = controller;
+  const train = live?.get(id);
+  try {
+    // Always refetch: selectTrain already painted the cached copy, and delays go stale.
+    const detail = await api.train(id, { window: !all, signal: controller.signal });
+    if (!all || !detailCache.has(detailKey(id, train?.serviceDate))) {
+      detailCache.set(detailKey(id, train?.serviceDate), detail);
+    }
+    if (request !== detailRequest || detailId !== id) return;
+    lastDetail = detail;
+    renderDetailBase(detail);
+    renderStops(detail);
+    renderDetailFooter(detail);
+    perf.clickStep('detail-stops', 'click-stops');
+  } catch (error) {
+    if (controller.signal.aborted || quiet) return;
+    detailMeta.textContent = error instanceof Error ? error.message : String(error);
+    detailStops.innerHTML = '<li class="stop-loading">Stop times are unavailable.</li>';
+    detailMore.hidden = true;
+  }
+}
+
+function lineParts(train: Pick<TrainView, 'category' | 'label'>): { badge: string; number: string } {
+  const label = train.label.trim();
+  const [first = label, ...rest] = label.split(/\s+/);
+  const category = train.category.trim();
+  const badge = category && first.toUpperCase() === category.toUpperCase() ? category : first;
+  const number = rest.join(' ') || label.slice(category.length).trim() || label;
+  return { badge, number };
+}
+
+/** Header and live status, available before the stop-times request resolves. */
+function renderDetailBase(train: TrainView): void {
+  const { badge, number } = lineParts(train);
+  const destination =
+    train.headsign ||
+    (lastDetail?.id === train.id ? lastDetail.stops.at(-1)?.name : '') ||
+    stationName(train.nextStopId) ||
+    'Unknown destination';
+  const state = train.cancelled || train.state === 'CANCELLED' ? 'cancelled' : train.state === 'AT_STATION' ? 'at station' : 'moving';
+
+  detailBadge.textContent = badge;
+  detailBadge.style.background = lineHex(train.category, train.label);
+  detailNumber.textContent = number;
+  detailHeadsign.textContent = destination;
+  detail.classList.toggle('is-delayed', train.delaySec >= 60);
+  detail.classList.toggle('is-cancelled', train.cancelled);
+
   const parts = [
     `<span class="delay ${train.cancelled ? 'muted' : delayClass(train.delaySec)}">${delayText(train.delaySec)}</span>`,
-    `<span>${state}</span>`,
-    `<span>${Math.round(train.speedKmh)} km/h</span>`,
+    `<span class="detail-state">${state}</span>`,
   ];
-  if (train.nextStopId) parts.push(`<span>next: ${stationName(train.nextStopId)}</span>`);
-  detailMeta.innerHTML = parts.join('<span class="dot">·</span>');
+  if (!train.cancelled && train.speedKmh > 0) parts.push(`<span>~${Math.round(train.speedKmh)} km/h</span>`);
+  if (train.nextStopId) parts.push(`<span>next: <strong>${stationName(train.nextStopId)}</strong></span>`);
+  const composition = train.composition;
+  if (composition) {
+    const source = composition.source === 'estimated' ? 'estimated length' : composition.source;
+    const materials = composition.materials?.length ? ` · ${composition.materials.join(', ')}` : '';
+    parts.push(`<span>${composition.carCount} units · ${Math.round(composition.totalLengthM)} m · ${source}${materials}</span>`);
+    if (composition.source === 'estimated' && config?.compositionEnabled) {
+      parts.push('<span class="composition-loading">loading composition…</span>');
+    } else if (composition.source !== 'estimated') {
+      perf.clickStep('composition-ready', 'click-composition');
+    }
+  } else if (config?.compositionEnabled && !train.cancelled) {
+    parts.push('<span class="composition-loading">loading composition…</span>');
+  }
+  detailMeta.innerHTML = parts.join('<span class="dot" aria-hidden="true">·</span>');
+  if (!detailSource.textContent) detailSource.textContent = 'Source: SNCB/NMBS · iRail';
+}
+
+function renderStops(train: TrainDetail): void {
+  if (train.stops.length === 0) {
+    detailStops.innerHTML = '<li class="stop-loading">Stop times are unavailable.</li>';
+    detailMore.hidden = true;
+    return;
+  }
+
+  const nextIndex = train.stops.findIndex((stop) => stop.stopId === train.nextStopId);
+  const atIndex = train.stops.findIndex((stop) => stop.stopId === train.atStopId);
+  const focusIndex = nextIndex >= 0 ? nextIndex : atIndex >= 0 ? atIndex : 0;
+  // A windowed response starts at `stopOffset`; indexes below are local to the slice.
+  const offset = train.stopOffset ?? 0;
+  const totalStops = offset + train.stops.length;
+  const collapsedCount = 5;
+  const showAll = stopsExpanded || train.stops.length <= collapsedCount;
+  const first = showAll ? 0 : focusIndex;
+  const last = showAll ? train.stops.length - 1 : Math.min(train.stops.length - 1, first + collapsedCount - 1);
+  const terminal = train.stops.at(-1)?.name ?? train.headsign;
+  const hidden = train.stops.length - (last + 1);
+  const moreLabel = `${hidden} stop${hidden === 1 ? '' : 's'} to ${terminal}`;
 
   detailStops.innerHTML = train.stops
-    .map((stop) => {
-      const arr = gtfsSecondsToEpoch(train.serviceDate, stop.predArrSec);
-      const sched = gtfsSecondsToEpoch(train.serviceDate, stop.schedArrSec);
-      const late = stop.predArrSec - stop.schedArrSec;
+    .slice(first, last + 1)
+    .map((stop, offset) => {
+      const index = first + offset;
+      const predSec = index === 0 ? stop.predDepSec : stop.predArrSec;
+      const schedSec = index === 0 ? stop.schedDepSec : stop.schedArrSec;
+      const time = serviceSecondsToEpoch(train.serviceDate, predSec);
+      const sched = serviceSecondsToEpoch(train.serviceDate, schedSec);
+      const late = predSec - schedSec;
+      const classes = ['stop'];
+      if (index < focusIndex) classes.push('is-past');
+      if (stop.stopId === train.atStopId) classes.push('is-current');
+      if (stop.stopId === train.nextStopId) classes.push('is-next');
+      if (index + offset === totalStops - 1) classes.push('is-terminal');
+      if (stop.skipped) classes.push('is-skipped');
       const badge = stop.skipped
         ? '<span class="stop-note">skipped</span>'
         : late >= 60
           ? `<span class="delay ${delayClass(late)}">${delayText(late)}</span>`
           : '';
-      return `<li class="stop${stop.skipped ? ' is-skipped' : ''}">
-        <span class="stop-time">${epochToLocalTime(arr)}</span>
-        <span class="stop-name">${stop.name}</span>
-        ${badge}
-        <span class="stop-sched">${epochToLocalTime(sched)}</span>
+      const scheduled = late >= 60 ? `<span class="stop-sched">${epochToLocalTime(sched)}</span>` : '';
+      return `<li class="${classes.join(' ')}">
+        <span class="stop-dot" aria-hidden="true"></span>
+        <span class="stop-time">${epochToLocalTime(time)}${scheduled}</span>
+        <span class="stop-body">
+          <span class="stop-name">${stop.name}</span>
+          ${badge}
+        </span>
       </li>`;
     })
     .join('');
 
+  if (stopsExpanded && train.stops.length > collapsedCount) {
+    detailMore.hidden = false;
+    detailMore.textContent = 'Show fewer stops';
+  } else if (hidden > 0) {
+    detailMore.hidden = false;
+    detailMore.textContent = `+${moreLabel}`;
+  } else {
+    detailMore.hidden = true;
+  }
+}
+
+function renderDetailFooter(train: TrainDetail): void {
+  const composition = train.composition;
   const notes = [
     'Times are real-time predictions where available, otherwise the timetable.',
     'Position and speed are estimated from the timetable and delays — this train has no public GPS feed.',
   ];
+  if (composition?.source === 'estimated') {
+    notes.push('The composition is a placeholder estimate until iRail returns the real units.');
+  }
   if (train.segment?.approximate) {
     notes.push('The route on the map is an approximate straight line between these stations.');
   }
   detailNote.textContent = notes.join(' ');
+  const source = ['Source: SNCB/NMBS · iRail'];
+  if (composition) source.push(composition.source === 'estimated' ? 'composition estimated' : `composition ${composition.source}`);
+  detailSource.textContent = source.join(' · ');
 }
 
 function setFollowing(id: string | null): void {
@@ -279,7 +558,6 @@ function setFollowing(id: string | null): void {
   followButton.setAttribute('aria-pressed', String(id !== null));
 }
 
-/** Per-frame camera follow so it never cancels a user's own fly-to animation. */
 function followLoop(): void {
   requestAnimationFrame(followLoop);
   if (!followId || !live || !mapInstance) return;
@@ -287,123 +565,298 @@ function followLoop(): void {
   if (position) mapInstance.setCenter([position.lon, position.lat]);
 }
 
-async function boot(): Promise<void> {
-  config = await api.config();
-  attribution.textContent = config.attribution;
+function pitchMode(): '2d' | '3d' {
+  return (mapInstance?.getPitch() ?? 0) >= 20 ? '3d' : '2d';
+}
 
-  const map = createMap(document.querySelector<HTMLDivElement>('#map')!, {
-    styleUrl: config.mapStyleUrl,
+function updateDimensionButton(): void {
+  if (!mapInstance) return;
+  dimensionButton.textContent = pitchMode() === '3d' ? '2D' : '3D';
+  dimensionButton.setAttribute('aria-label', pitchMode() === '3d' ? 'Switch to 2D' : 'Switch to 3D');
+  compassNeedle.style.transform = `rotate(${-mapInstance.getBearing()}deg)`;
+}
+
+function setPitchMode(mode: '2d' | '3d'): void {
+  if (!mapInstance || !mapOptions) return;
+  mapInstance.easeTo({
+    pitch: mode === '3d' ? 60 : 0,
+    duration: animationDuration(),
+  });
+  window.setTimeout(updateDimensionButton, animationDuration() + 30);
+}
+
+function sendViewport(): void {
+  if (!mapInstance || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (viewportTimer !== null) return;
+  viewportTimer = window.setTimeout(() => {
+    viewportTimer = null;
+    if (!mapInstance || !socket || socket.readyState !== WebSocket.OPEN) return;
+    const bounds = mapInstance.getBounds();
+    socket.send(
+      JSON.stringify({
+        type: 'viewport',
+        bounds: [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()],
+        zoom: mapInstance.getZoom(),
+        pitch: mapInstance.getPitch(),
+      }),
+    );
+  }, 1000);
+}
+
+async function toggleDarkBySystem(): Promise<boolean> {
+  const saved = localStorage.getItem('belgiantrain.dark');
+  const prefers = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (saved === 'true') return true;
+  if (saved === 'false') return false;
+  return prefers;
+}
+
+async function boot(): Promise<void> {
+  perf.install();
+  perf.mark('boot-start');
+  // The deck/maplibre overlay is the largest part of the bundle, so it is a separate chunk.
+  // Start downloading it now so it overlaps the config request and map creation.
+  const modules = Promise.all([import('./trains.js'), import('./stations.js')]);
+  config = await api.config();
+  perf.mark('config');
+  perf.measure('config', 'boot-start', 'config');
+  attribution.textContent = `${config.attribution} · © OpenStreetMap contributors · OpenFreeMap · Natural Earth`;
+  const dark = await toggleDarkBySystem();
+  document.body.classList.toggle('dark', dark);
+  darkButton.setAttribute('aria-pressed', String(dark));
+
+  mapOptions = {
+    styleLight: config.mapStyleLight,
+    styleDark: config.mapStyleDark,
+    terrainEnabled: config.terrainEnabled,
     terrainTilesUrl: config.terrainTilesUrl,
     terrainExaggeration: config.terrainExaggeration,
     railLinesUrl: config.railLinesUrl,
     buildingTilesUrl: config.buildingTilesUrl,
     openRailwayMapStyle: config.openRailwayMapStyle,
     openRailwayMapTileSize: config.openRailwayMapTileSize,
-  });
-  // Dev-only handle for debugging and deterministic screenshots.
-  if (import.meta.env.DEV) (window as unknown as { __map?: typeof map }).__map = map;
+    projection: config.projection,
+    startPitch: config.startPitch,
+    allowFlat: config.allowFlat,
+    minPitch: config.minPitch,
+    mapBounds: config.mapBounds,
+    outsideMode: config.outsideMode,
+    outsideColor: dark ? darkPalette.outsideFade : lightPalette.outsideFade,
+    dark,
+  };
+
+  const map = createMap(document.querySelector<HTMLDivElement>('#map')!, mapOptions);
+  if (import.meta.env.DEV || perf.enabled) (window as unknown as { __map?: typeof map }).__map = map;
   mapInstance = map;
+  perf.mark('map-created');
+  perf.measure('map-created', 'boot-start', 'map-created');
+  // The map loads while the deck chunk may still be downloading. Record the first style and
+  // load events now so the handlers attached after `await modules` can replay them.
+  let styleSeen = false;
+  let mapLoaded = false;
   map.once('style.load', () => {
-    setProjection(map, projection);
-    hideLibertyRails(map);
-    applyBasemapTuning(map, true);
+    styleSeen = true;
+    perf.mark('style');
+    perf.measure('style', 'boot-start', 'style');
   });
+  map.once('load', () => {
+    mapLoaded = true;
+    // `load` fires once the style and the first tiles have rendered: the base map paint.
+    perf.mark('map-ready');
+    perf.measure('map-ready', 'boot-start', 'map-ready');
+  });
+
+  const [{ LiveTrains }, { StationLayer }] = await modules;
+  perf.mark('modules');
+  perf.measure('modules', 'boot-start', 'modules');
+
+  if (!config.allowFlat) {
+    dimensionButton.hidden = true;
+    map.setMinPitch(config.minPitch);
+  }
 
   live = new LiveTrains(
     map,
     new TerrainElevation(map),
     {
       maxSpeedKmh: config.maxSpeedKmh,
-      trailLengthM: 6000,
+      carLodMinPx: config.carLodMinPx,
+      carWidthM: config.carWidthM,
+      carHeightM: config.carHeightM,
+      maxCarTrains: config.maxCarTrains,
       onTrainClick: (id) => selectTrain(id),
+      onTrainHover: (id) => scheduleHoverPrefetch(id),
+      onViewport: () => sendViewport(),
     },
   );
-
-  void api.stations().then((stations) => {
-    for (const station of stations) live!.stations.set(station.id, station);
-    renderList();
+  if (import.meta.env.DEV || perf.enabled) (window as unknown as { __live?: LiveTrains }).__live = live;
+  stationLayer = new StationLayer(map, {
+    bounds: config.mapBounds,
+    getTrains: () => live?.list() ?? [],
+    stationName,
   });
 
-  map.once('load', () => {
+  const reloadOverlays = (): void => {
+    hideLibertyRails(map);
+    updateBuildingVisibility(map);
+    if (config?.railLinesUrl) void addRailLayer(map, config.railLinesUrl, config.mapBounds, mapOptions?.dark ?? false);
+    if (config?.buildingTilesUrl) addBuildingLayer(map, config.buildingTilesUrl, config.mapBounds);
+    if (stations.length > 0 && stationLayer) stationLayer.attach(stations);
+    if (buildingsEnabled) updateBuildingVisibility(map);
+    else setBuildingsVisible(false);
+  };
+  // Later style loads come from the dark-mode switch.
+  map.on('style.load', reloadOverlays);
+  if (styleSeen) reloadOverlays();
+  map.on('move', () => {
+    updateDimensionButton();
+    sendViewport();
+  });
+  map.on('moveend', prefetchNearestToCentre);
+  map.on('rotate', updateDimensionButton);
+  map.on('pitch', updateDimensionButton);
+
+  void api.stations().then((result) => {
+    stations = result;
+    for (const station of stations) live!.stations.set(station.id, station);
+    stationLayer?.attach(stations);
+    renderList();
+    perf.mark('stations');
+    perf.measure('stations', 'boot-start', 'stations');
+  });
+
+  const onMapLoad = (): void => {
     live!.attach();
+    reloadOverlays();
+    updateBuildingVisibility(map);
     loading.remove();
-    renderDelayFilters();
     updateMapPadding();
     followLoop();
-    if (config?.railLinesUrl) void addRailLayer(map, config.railLinesUrl);
-    if (config?.buildingTilesUrl) addBuildingLayer(map, config.buildingTilesUrl);
-  });
+    updateDimensionButton();
+    if (location.search.includes('debug=1')) debugOverlay.hidden = false;
+  };
+  if (mapLoaded) onMapLoad();
+  else map.once('load', onMapLoad);
   map.on('error', (event) => {
     if (!map.isStyleLoaded()) loading.textContent = `Map failed to load: ${event.error?.message ?? 'unknown error'}`;
   });
 
-  // Following stops as soon as the user takes control of the map.
   map.on('dragstart', () => setFollowing(null));
-  window.addEventListener('resize', updateMapPadding);
-
-  railFocusButton.addEventListener('click', () => {
-    const next = railFocusButton.getAttribute('aria-pressed') !== 'true';
-    railFocusButton.setAttribute('aria-pressed', String(next));
-    applyBasemapTuning(map, next);
+  map.on('click', (event) => {
+    // Deck draws trains outside MapLibre's feature list, so a train click also looks
+    // like an empty-map click here. The pick guard is set on pointer down and by the
+    // deck pick for this same pointer, so a train selection survives this clear.
+    window.setTimeout(() => {
+      if (live?.pickedTrain) return;
+      if (!event.defaultPrevented && map.queryRenderedFeatures(event.point).length === 0) selectTrain(null);
+    }, 0);
+  });
+  window.addEventListener('resize', () => {
+    updateMapPadding();
+    updateMinZoom(map, config!.mapBounds);
+    enforceMapView(map, config!.mapBounds, config!.allowFlat ? 0 : config!.minPitch);
   });
 
-  darkModeButton.addEventListener('click', () => {
-    const next = darkModeButton.getAttribute('aria-pressed') !== 'true';
-    darkModeButton.setAttribute('aria-pressed', String(next));
-    setDarkMode(map, next);
+  countToggle.addEventListener('click', () => {
+    const open = filterPanel.hidden;
+    filterPanel.hidden = !open;
+    countToggle.setAttribute('aria-expanded', String(open));
+  });
+
+  compass.addEventListener('click', () => {
+    map.easeTo({ bearing: 0, pitch: pitchMode() === '3d' ? 60 : 0, duration: animationDuration() });
+  });
+  dimensionButton.addEventListener('click', () => setPitchMode(pitchMode() === '3d' ? '2d' : '3d'));
+  darkButton.addEventListener('click', () => {
+    if (!mapOptions) return;
+    const next = !mapOptions.dark;
+    mapOptions.dark = next;
+    mapOptions.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
+    darkButton.setAttribute('aria-pressed', String(next));
     document.body.classList.toggle('dark', next);
+    localStorage.setItem('belgiantrain.dark', String(next));
+    setDarkMode(map, mapOptions, next);
   });
-
-  ormButton.addEventListener('click', () => {
-    const next = ormButton.getAttribute('aria-pressed') !== 'true';
-    ormButton.setAttribute('aria-pressed', String(next));
-    if (next) addOpenRailwayMapOverlay(map, config?.openRailwayMapStyle || 'standard', config?.openRailwayMapTileSize ?? 256);
-    else removeOpenRailwayMapOverlay(map);
+  layersButton.addEventListener('click', () => {
+    const open = layersMenu.hidden;
+    layersMenu.hidden = !open;
+    layersButton.setAttribute('aria-expanded', String(open));
   });
-
-  projectionButton.addEventListener('click', () => {
-    projection = projection === 'globe' ? 'mercator' : 'globe';
-    projectionButton.textContent = projection === 'globe' ? 'Mercator view' : 'Globe view';
-    setProjection(map, projection);
+  layersMenu.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    const layer = input.dataset.layer;
+    if (!mapInstance || !config) return;
+    if (layer === 'stations') stationLayer?.setVisible(input.checked);
+    else if (layer === 'rails') setRailVisibility(mapInstance, input.checked);
+    else if (layer === 'labels') live?.setLabels(input.checked);
+    else if (layer === 'trails') live?.setTrails(input.checked);
+    else if (layer === 'buildings') {
+      buildingsEnabled = input.checked;
+      setBuildingsVisible(input.checked);
+    } else if (layer === 'orm') {
+      if (input.checked) addOpenRailwayMapOverlay(mapInstance, config.openRailwayMapStyle || 'standard', config.openRailwayMapTileSize, config.mapBounds);
+      else removeOpenRailwayMapOverlay(mapInstance);
+    }
   });
+  locateButton.addEventListener('click', () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (position) => map.easeTo({ center: [position.coords.longitude, position.coords.latitude], zoom: 14, duration: animationDuration() }),
+      () => undefined,
+      { timeout: 8000 },
+    );
+  });
+  fullscreenButton.addEventListener('click', () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen().catch(() => undefined);
+  });
+  zoomInButton.addEventListener('click', () => map.zoomIn({ duration: animationDuration() }));
+  zoomOutButton.addEventListener('click', () => map.zoomOut({ duration: animationDuration() }));
 
   searchInput.addEventListener('input', () => {
     searchText = searchInput.value;
     applyFilter();
-    renderList();
   });
-
-  categoryFilters.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-value]');
-    if (!button) return;
-    categoryFilter = button.dataset.value ? button.dataset.value : null;
+  delayedOnly.addEventListener('change', () => {
+    delayedFilter = delayedOnly.checked;
     applyFilter();
-    renderList();
   });
-
-  delayFilters.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-value]');
-    if (!button) return;
-    delayFilter = (button.dataset.value as DelayFilter | undefined) ?? 'all';
+  categoryFilters.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    if (!input.dataset.category) return;
+    categoryStates.set(input.dataset.category, input.checked);
     applyFilter();
-    renderList();
   });
-
   trainList.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-id]');
     if (!button?.dataset.id) return;
     selectTrain(button.dataset.id);
+    filterPanel.hidden = true;
+    countToggle.setAttribute('aria-expanded', 'false');
   });
-
-  followButton.addEventListener('click', () => {
-    setFollowing(followId ? null : detailId);
-  });
+  followButton.addEventListener('click', () => setFollowing(followId ? null : detailId));
   closeDetailButton.addEventListener('click', () => selectTrain(null));
+  detailMore.addEventListener('click', () => {
+    if (!lastDetail) return;
+    if (stopsExpanded) {
+      stopsExpanded = false;
+      renderStops(lastDetail);
+      return;
+    }
+    stopsExpanded = true;
+    if ((lastDetail.stopOffset ?? 0) > 0) void loadDetail(lastDetail.id, false, true);
+    else renderStops(lastDetail);
+  });
 
   setInterval(() => {
     if (!live) return;
-    countPill.textContent = `${live.visibleCount} train${live.visibleCount === 1 ? '' : 's'}`;
+    const count = live.visibleCount;
+    countText.textContent = `${count} train${count === 1 ? '' : 's'} running`;
     renderList();
+    if (!debugOverlay.hidden) {
+      const stats = live.stats;
+      debugOverlay.textContent = `${stats.fps} fps · L0 ${stats.l0} · L1 ${stats.l1} · L2 ${stats.l2} · cars ${stats.cars}`;
+    }
   }, 500);
 
   setInterval(() => {
@@ -416,43 +869,79 @@ async function boot(): Promise<void> {
   connect(live);
 }
 
+function setBuildingsVisible(visible: boolean): void {
+  if (!mapInstance) return;
+  for (const id of ['building-3d', 'buildings-3d', '3d-buildings']) {
+    if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+  }
+}
+
 async function refreshHealth(): Promise<void> {
   try {
     const health = (await api.health()) as Health;
-    if (health.mode === 'schedule-only') {
-      freshnessPill.textContent = 'schedule only';
-      freshnessPill.className = 'pill';
-    } else if (health.realtime.stale) {
-      freshnessPill.textContent = `real-time stale (${Math.round(health.realtime.ageSec ?? 0)}s)`;
-      freshnessPill.className = 'pill stale';
-    } else {
-      freshnessPill.textContent = `real-time ${Math.round(health.realtime.ageSec ?? 0)}s ago`;
-      freshnessPill.className = 'pill live';
+    serverReady = health.ready !== false;
+    if (!serverReady) {
+      freshnessPill.textContent = 'loading the timetable…';
+      if (loading.isConnected) loading.textContent = 'Loading the timetable…';
+      return;
     }
+    const irail = health.irail;
+    if (health.mode === 'fixture') {
+      freshnessPill.textContent = 'offline fixture';
+    } else if (irail.stale) {
+      freshnessPill.textContent = `iRail stale (${Math.round(irail.ageSec ?? 0)}s)`;
+    } else {
+      // How old the oldest running train's data is: the accuracy the request rate buys.
+      const oldest = irail.oldestRunningAgeSec;
+      freshnessPill.textContent = oldest === null ? 'iRail live' : `iRail live · ≤${Math.round(oldest / 60)} min old`;
+    }
+    freshnessPill.title =
+      `${irail.trips} trips, ${irail.stations} stations, ${irail.requestsPerSec} req/s` +
+      (irail.discoveryCycleSec === null ? '' : `, liveboards every ${irail.discoveryCycleSec}s`);
   } catch {
     freshnessPill.textContent = 'server unreachable';
-    freshnessPill.className = 'pill stale';
   }
 }
 
 function connect(liveTrains: LiveTrains): void {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = config?.wsUrl ?? '/ws';
-  const socket = new WebSocket(`${protocol}//${location.host}${wsUrl}`);
+  socket = new WebSocket(`${protocol}//${location.host}${wsUrl}`);
 
   socket.onopen = () => {
     modePill.textContent = 'connected';
+    sendViewport();
   };
   socket.onmessage = (event) => {
-    const message = JSON.parse(event.data as string) as ServerMessage;
+    const message = JSON.parse(event.data as string) as CompactServerMessage;
+    let upsert: TrainView[] = [];
     if (message.type === 'snapshot') {
-      liveTrains.setSnapshot({ mode: message.mode, trains: message.trains, nowMs: message.serverNowMs });
+      // A snapshot starts a new stream: rebuild the dictionary from scratch.
+      decoder = new TrainDecoder();
+      decoder.applyDictionary(message.dict);
+      const trains = message.trains.map((train) => decoder.decode(train));
+      liveTrains.setSnapshot({ mode: message.mode, trains, nowMs: message.serverNowMs });
+      perf.mark('first-trains');
+      perf.measure('first-trains', 'boot-start', 'first-trains');
+      serverReady = true;
     } else {
-      liveTrains.applyDiff(message);
+      decoder.applyDictionary(message.dict);
+      upsert = message.upsert.map((train) => decoder.decode(train));
+      const positions = (message.positions ?? []).map((position) => decoder.decodePosition(position));
+      liveTrains.applyDiff({
+        type: 'diff',
+        serverNowMs: message.serverNowMs,
+        upsert,
+        remove: message.remove,
+        positions,
+      });
     }
     modePill.textContent = liveTrains.modeLabel;
-    modePill.className = `pill mode-${liveTrains.modeLabel}`;
-    if (detailId && message.type === 'diff' && message.upsert.some((train) => train.id === detailId)) {
+    if (detailId) {
+      const current = liveTrains.get(detailId);
+      if (current) renderDetailBase(current);
+    }
+    if (detailId && upsert.some((train) => train.id === detailId)) {
       void loadDetail(detailId, true);
     }
     if (message.type === 'diff' && detailId && message.remove.includes(detailId)) {
@@ -463,13 +952,14 @@ function connect(liveTrains: LiveTrains): void {
     const key = categories.join(',');
     if (key !== knownCategories) {
       knownCategories = key;
+      for (const category of categories) if (!categoryStates.has(category)) categoryStates.set(category, true);
       renderCategoryFilters(categories);
     }
   };
   socket.onclose = () => {
     modePill.textContent = 'disconnected — reconnecting…';
-    modePill.className = 'pill stale';
-    setTimeout(() => connect(liveTrains), 1500);
+    // Jitter so a server restart does not get every client back in the same instant.
+    setTimeout(() => connect(liveTrains), 1000 + Math.random() * 4000);
   };
 }
 

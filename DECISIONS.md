@@ -2,6 +2,10 @@
 
 Non-obvious choices made while building this app, and why.
 
+> **M1–M11 describe the GTFS era.** Since M12 the app uses only the iRail API; the GTFS zip,
+> GTFS-RT, mock realtime, `shapes.txt` geometry, `rail-routes.json` and the per-feed geometry cache
+> are gone. Entries below that mention them are history; M12 says what replaced each one.
+
 ## M1 — Scaffold and fixtures
 
 - **Monorepo with npm workspaces** (`shared/`, `server/`, `web/`). The brief requires it, and the
@@ -88,9 +92,9 @@ Non-obvious choices made while building this app, and why.
 - **The terrain source uses `tiles: [...]`, not `url`.** The configured Terrarium endpoint is a
   `{z}/{x}/{y}` template, not a TileJSON document, and `encoding: 'terrarium'` must be declared
   because the tiles are not Mapbox Terrain-RGB.
-- **Projection is applied on `style.load`, not at construction.** Calling `setProjection` before the
-  style exists is a no-op; the toggle and the initial state both wait for the style. Globe is the
-  default, Mercator is one click away.
+- **Projection is config, not a UI mode.** `PROJECTION=mercator|globe` (default mercator) is applied
+  on `style.load`. Globe is experimental in deck.gl and was the source of flicker, so it is opt-in.
+  The 2D/flat and projection toggles are gone: the map is always 3D.
 - **One `TripsLayer` draws every trail.** Each trail's cumulative distances are shifted so the
   train's current position is time `0`, and `currentTime` stays `0`. That gives per-train fade-in
   trails without one layer per train, which keeps the layer count constant at 60 fps.
@@ -215,3 +219,186 @@ Non-obvious choices made while building this app, and why.
   server's own top-level `fflate` is the patched 0.8.3. Fixing them requires moving to deck.gl 9.1+
   (a breaking change) and is deferred; the README documents the finding. Re-run `npm audit` before a
   public release in case a non-breaking patch appears.
+
+## M9 - Always-3D map limited to Europe
+
+- **The map is 3D by construction.** `MIN_PITCH=30` and `maxPitch: 80` are set on the MapLibre map,
+  the default camera is pitch 60 at zoom 7.5 over Belgium, and a `moveend` clamp pushes pitch back up
+  if anything (compass, script) tries to flatten it. There is no 2D mode left to switch to.
+- **`EUROPE_BOUNDS` defaults to `[-25, 34, 45, 72]`.** It covers Iceland to western Ukraine and
+  Norway to Malta: all of Belgium and its neighbours, with enough room to pan around a train, but no
+  other continent. The bounds are config so a deployment can tighten or widen them.
+- **minZoom is computed from the viewport, not hard-coded.** `europeFitZoom` fits the bounds in Web
+  Mercator in both axes and takes the smaller zoom (clamped to at least 3). It is recomputed on
+  resize. MapLibre enforces `maxBounds` in Mercator; because globe does not enforce it, a `moveend`
+  handler also clamps centre/zoom. This is what keeps the camera inside Europe in both projections.
+- **Source bounds follow the same rule.** The terrain DEM, OpenRailwayMap raster and PMTiles building
+  vector source declare the allowed bounds. GeoJSON rail/building data is filtered by feature bbox
+  because a GeoJSON source has no bounds option. The custom Belgium building heights and rail layer
+  remain Belgium-only; the basemap's own extruded buildings are now always added as the fallback for
+  the rest of Europe.
+- **World-scale visuals are off.** `renderWorldCopies: false` removes antimeridian copies and
+  `atmosphere-blend: 0` stops the globe atmosphere from drawing other continents. Terrain, sky and
+  3D buildings stay enabled.
+- **Reset/Europa buttons replace the projection toggle.** Reset returns to the default Belgium camera;
+  Europe fits the allowed area using the same viewport-aware zoom. Both are plain MapLibre
+  `easeTo` calls, so they obey the pitch and bounds clamps.
+- **Accepted trade-off:** at pitch 60 the top of the viewport can see slightly past `EUROPE_BOUNDS`
+  even when the centre and zoom are clamped. Fully hiding the horizon would require forcing a flatter
+  pitch, which conflicts with the 3D requirement. The E2E test asserts the camera centre, zoom and
+  pitch, not every pixel at the horizon.
+
+## M10 — BeRails-inspired restyle
+
+- **M9's always-3D rule is superseded.** The reference look is a flat pastel map, so `START_PITCH`
+  defaults to 0 and `ALLOW_FLAT=true` adds a 3D/2D toggle. `ALLOW_FLAT=false` restores the always-3D
+  behaviour and removes the toggle. Buildings/terrain are only meaningful in 3D and stay optional.
+- **Map bounds are Benelux-only.** `MAP_BOUNDS=[2.2,49.2,7.6,53.8]` replaces `EUROPE_BOUNDS`. The
+  viewport-aware minimum zoom is computed from those bounds and recomputed on resize. Outside the
+  region, `OUTSIDE_MODE=fade` draws an inverted Natural Earth mask (committed GeoJSON) instead of
+  hiding the basemap, so the horizon still reads as a map.
+- **The style is built, not downloaded at runtime.** `liberty.base.json` is committed and
+  `build-style.ts` rewrites paint from `palette.light.ts` / `palette.dark.ts`. This keeps the
+  design reviewable in git, avoids a runtime dependency on a remote style version, and lets the two
+  themes share one source of truth. `npm run style:build` must be re-run after palette changes.
+- **Dark mode swaps the whole style with `setStyle`.** MapLibre cannot recolor a vector style in
+  place, so the generated dark file is loaded and the custom layers are re-added on `style.load`.
+  The choice is stored in `localStorage`; without a stored choice it follows `prefers-color-scheme`.
+- **Rails and buildings are owned by the app.** Liberty's rail layers are hidden by id. Custom rail
+  data only appears when `data/rail-lines.geojson` exists; stations come from the GTFS parent stations.
+- **Three LODs cross-fade rather than pop.** Dot → numbered pill → true-scale cars. The dot/pill fade
+  is zoom-based (9.0–9.5); the pill/cars fade is projected-length-based (last 8 px before
+  `CAR_LOD_MIN_PX`). `lodFor` returns all three opacities, so the renderer never switches a layer
+  abruptly.
+- **Car placement is per unit, not per train.** Every car is centred behind the head using real unit
+  lengths minus a 0.4 m gap, so cars follow the curved trip polyline instead of the current segment
+  only. Rear cars clamp to the trip start rather than extrapolating backwards. A cap
+  (`MAX_CAR_TRAINS`) protects the instance count at street zoom.
+- **Per-trip geometry is the contract.** The protocol carries `tripId`, `s0Meters`/`s1Meters`,
+  `depMs`/`arrMs`, so the browser places cars without asking the server per frame. `/api/trips/:id/geometry`
+  is immutable and cached for a day.
+- **iRail requests are global, polite and optional.** A single token bucket is shared by all clients;
+  each train is keyed by `(mapped id, service date)`. Only viewports at `COMPOSITION_FETCH_MIN_ZOOM`
+  are prioritised, in-flight requests are deduped, 429 blocks the bucket for `Retry-After`, and
+  `COMPOSITION_ENABLED=false` is the kill switch. Multi-segment responses are parsed but the first
+  segment is drawn; the count is surfaced so the limitation is visible.
+- **Compositions fall back to a documented guess.** `config/composition-defaults.json` is explicitly
+  marked placeholder data; the UI labels it `estimated`, and `scripts/composition-stats.ts` exists to
+  replace the guesses with observed medians.
+- **Train ids are mapped, not assumed.** `IC 3033` → `IC3033`, with `BE.NMBS.` stripped; the mapping
+  is unit-tested. If live iRail uses a different id, the fallback composition still draws and the
+  service degrades gracefully instead of breaking the map.
+- **The count pill is the only top-level list UI.** Search/filter/list moved into its dropdown so the
+  map keeps the reference's clean chrome. The right-side stack is compass, 3D/2D, dark mode, layers,
+  locate, fullscreen and zoom; attribution is a compact “i”. E2E selectors were updated accordingly.
+
+## M11 — Load and click performance
+
+Numbers, budgets and the full list of investigated suspects are in `docs/PERFORMANCE.md`.
+
+- **Measure first.** Browser marks (`?perf=1`), `/api/health` phase/tick/WS/REST/event-loop timings
+  and `Server-Timing` headers landed before any optimisation, so every change has a real baseline.
+  Suspects that did not show up in the measurements were left alone and are listed as such.
+- **Compact WebSocket protocol.** One growable string dictionary plus numeric arrays instead of JSON
+  objects per train. The server sends the head lon/lat/bearing; positions are left out of the diff key
+  and every diff carries `positions`, so an unchanged train costs a few numbers per tick.
+- **Schedule cache.** The parsed feed is stored with `v8.serialize` + gzip in
+  `data/cache/schedule-<key>.bin`; a warm start reads it instead of parsing the zip and refreshes in
+  the background when it is older than 12 h.
+- **Geometry is precomputed offline, segments only.** `npm run build:geometry` writes the stop-pair
+  segments (float32 points, ~1 m precision — enough for estimated positions, half the size). Trip
+  polylines are concatenated on request; storing every trip would multiply the file size. With the
+  cache present a missing pair is a straight line rather than live Dijkstra on the request path;
+  without it the old lazy routing is unchanged.
+- **PMTiles generated in Node.** `scripts/pmtiles.ts` uses geojson-vt + vt-pbf (the libraries MapLibre
+  uses for GeoJSON sources) and writes a clustered PMTiles v3 archive with leaf directories when the
+  root exceeds 16 KB. No tippecanoe install. Only the properties the style reads are kept. The large
+  GeoJSON endpoints are refused above 2 MB / 5 MB, so `.env.example` now points at the `.pmtiles`
+  URLs (the old `/api/rail-lines` served the 13.8 MB file and now returns 404).
+- **Vendor chunks.** `maplibre` (with pmtiles) and `deck` (deck.gl/luma.gl/loaders.gl/math.gl) are
+  separate chunks; deck is reached only through the dynamic trains import. Vite's preload helper gets
+  its own chunk, otherwise Rollup hoists it into `deck` and the entry statically imports all of
+  deck.gl. The dynamic import starts at the top of `boot()` so it overlaps the config request.
+- **Boot race fix.** Because the trains chunk can now arrive after the map's `style.load`/`load`
+  events, those are recorded right after `createMap` and replayed once the modules are in.
+- **MapLibre worker in production.** MapLibre v6 builds its worker URL from `import.meta.url` at
+  runtime, which Vite cannot follow, so `dist` had no worker and the production map never loaded
+  (already broken at HEAD `483fede`). `map.ts` imports the worker with `?url` and calls
+  `setWorkerUrl` in production builds only.
+- **Initial JS definition.** Entry + modulepreloads + the MapLibre worker: what must arrive before the
+  first map paint. deck.gl is lazy and checked per request; `check:size` prints the total too.
+- **Click path.** The core panel renders from the in-memory train; the selected trip geometry is
+  requested at click time (`LiveTrains.selectedTrip`) instead of on the next animation frame, and the
+  detail request carries `serviceDate` so the server does one lookup. Click measures are recorded
+  once per click so later refreshes do not overwrite them.
+- **Hardening after review.**
+  - Viewport messages are validated and throttled to 1/s per socket. A malformed message used to
+    throw inside the `ws` listener and kill the process.
+  - Visibility uses the last tick's head positions instead of recomputing all trains.
+  - A socket that missed a diff (backpressure) gets a snapshot next, because it also missed dictionary
+    entries and would decode empty ids.
+  - The dictionary is rebuilt past 50,000 entries, and every client is resynced.
+  - The snapshot payload is built and gzip-measured once per tick and shared by every reconnecting
+    socket. The client reconnects after 1–5 s with jitter instead of a fixed 1.5 s.
+  - Failed trip-geometry fetches back off (60 s after a 404, 5 s otherwise) instead of retrying every
+    frame.
+  - The detail refresh always refetches; the cache only paints the first frame.
+  - Unmatched routes share one perf key.
+  - Streamed positions are rounded to 5 decimals.
+- **Bottlenecks found in the second measuring round.**
+  - Ticks took ~3 s: `gtfsSecondsToEpoch` built a Luxon `DateTime` on every call. The service-date
+    base is now memoized (`shared/src/time.ts`), which brought a tick down to ~33 ms.
+  - The engine skips trips whose first departure or last arrival falls outside a window
+    (`MAX_DELAY_SEC` 6 h late, `MAX_EARLY_SEC` 1 h early). A tick now takes ~7–9 ms, and the train
+    count is identical with and without the filter.
+  - The snapshot encoder rounds lon/lat to 5 decimals and bearing/metres to integers, because doubles
+    gzip badly.
+  - The feed refreshes daily, but the geometry cache was keyed on the exact feed version, so the
+    first tick after a refresh ran lazy Dijkstra for 9.5 s. The server now falls back to the newest
+    `geometry-*.bin` (segments only, since trip ids can change); pairs that are new to the feed are
+    drawn straight with a warning. `npm run build:geometry` is incremental: it reuses that cache,
+    routes only the misses, keeps only the segments in use, and deletes older files. It took 4.7 min
+    instead of 37.6 min.
+  - JSON went out uncompressed (`/api/stations` 360 KB). `@fastify/compress` now applies to anything
+    over 1 KB, using brotli quality 4 or gzip. PMTiles range responses stay raw, and a test covers that.
+  - The `?perf=1` click measures could show the previous click's numbers; `clickStart` clears them.
+- **Known one-time cost.** deck.gl's first layer init blocks the main thread for ~1 s while ANGLE
+  links shaders. Turning on `KHR_parallel_shader_compile` (`deviceProps._disabledFeatures`) was tried
+  and reverted: luma.gl 9.4 reads the program's active attributes right after linking, which waits for
+  the link anyway.
+
+## M12 — iRail only (GTFS removed)
+
+- **iRail is the only data source.** Stations (`/v1/stations`), discovery (`/v1/liveboard`), stop
+  lists with per-stop delays and cancellations (`/v1/vehicle`) and compositions (`/v1/composition`).
+  No licence agreement, API key or 50 MB zip; the price is that there is no bulk timetable, so the
+  server assembles one request at a time.
+- **One token bucket for the whole process** (`server/src/irail/limiter.ts`), shared by the feed and
+  the composition fetcher. `IRAIL_MAX_RPS` defaults to 2 and is clamped to 0.1–3 (iRail documents
+  3 req/s per IP plus 5 burst); capacity is `min(5, ceil(rate × 2))`. A 429 blocks the bucket for
+  `Retry-After`. The rate is the accuracy knob: it sets how stale delays get and how fast the network
+  is discovered.
+- **Feed scheduler takes one request per step.** Priority: vehicles newly seen on a liveboard
+  (earliest departure first), then the most overdue liveboard of a Belgian station (`BE.NMBS.0088*`,
+  at most once per 60 s, weighted by importance), then the running train with the oldest data (at
+  most once per 60 s). This spends the budget where it changes what the map shows.
+- **Trip id is `<vehicle>_<yyyymmdd>`** (e.g. `IC3033_20260616`), so detail requests need no
+  `serviceDate` parameter. Times are still seconds relative to the service-day base
+  (`serviceDateBase`), so the >24:00 and DST handling of M2 is kept unchanged.
+- **Predictions come straight from iRail delays**: `pred = sched + delay`, departure never before
+  arrival, cached per trip object (WeakMap). The M3 delay-propagation code is gone; iRail already
+  propagates.
+- **Persistence in live mode only.** `data/irail-stations.json` and `data/irail-trips.json` let a
+  restart show trains at once; fixture mode never writes them, so tests stay hermetic.
+- **Offline fixture speaks the iRail API** (`fixtures/irail.json` + `server/src/irail/fixture.ts`).
+  Tests, e2e and perf runs go through the same client, parser and feed code as production, with no
+  limiter. It replaces `fixtures/gtfs.zip`, `MOCK_REALTIME` and `npm run fixtures`.
+- **Geometry is OSM graph → straight line only.** iRail has no shapes. Segments are keyed by station
+  pair (`geometryId(from, to)`), and routed pairs persist in one file, `data/cache/geometry.bin`,
+  which only grows because station ids are stable. New trips are routed (`warmTrip`) before they are
+  published, so Dijkstra never runs on the tick. The old per-feed-version cache and
+  `rail-routes.json` were migrated once (station keys `gs:nmbssncb:N` → `BE.NMBS.00N`) and deleted.
+- **Health reports iRail freshness** (`Health.irail`: rate, stations, trips, oldest running data,
+  liveboard cycle, errors, 429s). The pill shows `iRail live · ≤N min old`, `iRail stale` or
+  `offline fixture`. Attribution: `Source: iRail API · SNCB/NMBS`.
+- **Removed dependencies**: `csv-parse`, `fflate`, `gtfs-realtime-bindings`.

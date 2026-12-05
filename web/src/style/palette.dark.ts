@@ -1,0 +1,27 @@
+import type { Palette } from './palette.js';
+
+export const darkPalette: Palette = {
+  name: 'dark',
+  background: '#141a20',
+  land: '#141a20',
+  park: '#1d3324',
+  wood: '#17301f',
+  grass: '#1d2f23',
+  residential: '#1a2026',
+  sand: '#2a2a22',
+  water: '#1b3a52',
+  waterway: '#1b3a52',
+  aeroway: '#232830',
+  road: '#3b434d',
+  roadCasing: '#262c34',
+  motorway: '#4a535f',
+  motorwayCasing: '#2b323b',
+  boundary: '#5d6572',
+  text: '#e8edf3',
+  textHalo: '#151a20',
+  buildingTop: '#4a4034',
+  buildingSide: '#2e2823',
+  rail: '#9aa0a6',
+  railCasing: '#4a5058',
+  outsideFade: '#0e1216',
+};

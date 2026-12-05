@@ -4,7 +4,7 @@ scripts/build-rail-graph.ts.
 
 Usage:
   python scripts/osm-pbf-to-rail-json.py data/belgium-latest.osm.pbf data/rail-belgium.json
-  npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json --gtfs data/static.gtfs.zip
+  npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json
 
 Only railway ways (rail/light_rail/subway/tram/narrow_gauge/monorail) are written, with their
 node coordinates inlined. Service sidings/yards are kept so the rail-lines layer can draw them;

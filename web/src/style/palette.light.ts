@@ -1,0 +1,27 @@
+import type { Palette } from './palette.js';
+
+export const lightPalette: Palette = {
+  name: 'light',
+  background: '#eeeacf',
+  land: '#eeeacf',
+  park: '#a9cf90',
+  wood: '#8fc47a',
+  grass: '#b8d9a1',
+  residential: '#e9e4cd',
+  sand: '#e7dcc0',
+  water: '#78b4de',
+  waterway: '#78b4de',
+  aeroway: '#e8e3d6',
+  road: '#ffffff',
+  roadCasing: '#d8cbb6',
+  motorway: '#fffdf7',
+  motorwayCasing: '#cbb99d',
+  boundary: '#9b9b93',
+  text: '#3d3d3d',
+  textHalo: '#ffffff',
+  buildingTop: '#f6d9a2',
+  buildingSide: '#b79b6a',
+  rail: '#8d8d8d',
+  railCasing: '#c7c4bb',
+  outsideFade: '#d9d6c9',
+};

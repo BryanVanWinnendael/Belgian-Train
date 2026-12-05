@@ -1,0 +1,13 @@
+{
+  "note": "PLACEHOLDERS. These unit counts are guesses until scripts/composition-stats has seen real iRail data. They are only used when no composition is known or COMPOSITION_ENABLED=false.",
+  "unitLengthM": 26,
+  "categories": {
+    "IC": 8,
+    "S": 4,
+    "P": 3,
+    "L": 2,
+    "T": 3,
+    "BUS": 1,
+    "default": 3
+  }
+}

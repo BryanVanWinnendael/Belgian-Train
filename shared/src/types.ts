@@ -1,11 +1,15 @@
 export type TrainState = 'AT_STATION' | 'MOVING' | 'CANCELLED';
-export type FeedMode = 'live' | 'mock' | 'schedule-only';
+/** live = api.irail.be; fixture = offline iRail-format fixture (tests, e2e, demos). */
+export type FeedMode = 'live' | 'fixture';
 
 export interface Station {
+  /** iRail station id, e.g. BE.NMBS.008814001. */
   id: string;
   name: string;
   lat: number;
   lon: number;
+  /** Stop count of the known trips, used for station marker size. */
+  importance?: number;
 }
 
 export interface GeoPoint {
@@ -29,10 +33,19 @@ export interface TrainSegment {
   geomId: string;
   approximate: boolean;
   lengthM: number;
-  /** GTFS shape and stop distances, so the browser can request the exact same geometry. */
-  shapeId?: string | null;
-  fromDist?: number | null;
-  toDist?: number | null;
+}
+
+export interface CompositionSummary {
+  /** Length of each unit in metres, in the order returned by iRail. */
+  units: number[];
+  /** iRail source ("IDA", "ITR", …) or "estimated". */
+  source: string;
+  carCount: number;
+  totalLengthM: number;
+  /** Material families, e.g. AM08M, for the detail panel. */
+  materials?: string[];
+  /** Number of composition segments; >1 for trains that split/join. */
+  segments?: number;
 }
 
 export interface TrainView {
@@ -44,11 +57,36 @@ export interface TrainView {
   delaySec: number;
   cancelled: boolean;
   segment: TrainSegment | null;
+  /** Stable per-trip geometry id: iRail vehicle plus service date, e.g. IC2811_20261205. */
+  tripId: string;
+  /** Head distance along the whole trip polyline at segment departure/arrival. */
+  s0Meters: number;
+  s1Meters: number;
+  depMs: number;
+  arrMs: number;
+  composition?: CompositionSummary | null;
   atStopId: string | null;
   nextStopId: string | null;
   speedKmh: number;
   updatedMs: number;
   serviceDate: string;
+  /** Head position in WGS84, already computed by the server so the map needs no geometry per train. */
+  lon?: number;
+  lat?: number;
+  bearing?: number;
+}
+
+export interface TripSection {
+  startM: number;
+  endM: number;
+  approximate: boolean;
+  fromStopId: string;
+  toStopId: string;
+}
+
+export interface TripGeometry extends SegmentGeometry {
+  tripId: string;
+  sections: TripSection[];
 }
 
 export interface StopDetail {
@@ -63,16 +101,65 @@ export interface StopDetail {
 
 export interface TrainDetail extends TrainView {
   stops: StopDetail[];
+  /** First stop in `stops` when the server returned a window instead of the full list. */
+  stopOffset?: number;
 }
 
-export type ServerMessage =
-  | { type: 'snapshot'; serverNowMs: number; mode: FeedMode; trains: TrainView[] }
-  | { type: 'diff'; serverNowMs: number; upsert: TrainView[]; remove: string[] };
+/** Client → server: which part of the map is being watched (at most once per second). */
+export interface ViewportMessage {
+  type: 'viewport';
+  bounds: [number, number, number, number];
+  zoom: number;
+  pitch: number;
+}
+
+export interface HealthPercentiles {
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+  count: number;
+}
+
+export interface HealthPerf {
+  uptimeMs: number;
+  phases: Record<string, number>;
+  eventLoop: { p99Ms: number; maxMs: number; longTasks: number };
+  tick: HealthPercentiles;
+  ws: {
+    snapshotRawBytes: number;
+    snapshotGzipBytes: number;
+    lastRawBytes: number;
+    lastGzipBytes: number;
+    snapshots: number;
+    diffs: number;
+  };
+  rest: Record<string, HealthPercentiles>;
+}
+
+export interface IrailStatus {
+  /** Configured request budget, capped at iRail's documented 3 requests/s. */
+  requestsPerSec: number;
+  stations: number;
+  /** Trips known for today/yesterday, running or not. */
+  trips: number;
+  /** Seconds since the oldest running train was refreshed; lower is more accurate. */
+  oldestRunningAgeSec: number | null;
+  /** Seconds for one full pass over every station liveboard at the current rate. */
+  discoveryCycleSec: number | null;
+  lastFetchMs: number | null;
+  ageSec: number | null;
+  stale: boolean;
+  errors: number;
+  rateLimited: number;
+}
 
 export interface Health {
   mode: FeedMode;
-  staticFeed: { source: string; version: string | null; date: string | null; loadedAtMs: number | null };
-  realtime: { lastFetchMs: number | null; ageSec: number | null; stale: boolean; unmatched: number };
+  irail: IrailStatus;
   activeTrains: number;
   nowMs: number;
+  ready?: boolean;
+  progress?: string;
+  perf?: HealthPerf;
 }

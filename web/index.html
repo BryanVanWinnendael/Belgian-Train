@@ -4,6 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Live Belgian Trains</title>
+    <!-- Basemap tiles are CORS fetches; warm the connection while the JS downloads. -->
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+    <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
   </head>
   <body>
     <div id="app"></div>

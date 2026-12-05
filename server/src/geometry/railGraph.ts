@@ -6,7 +6,7 @@ export type Edge = [number, number, number]; // [a, b, metres]
 export interface RailGraph {
   nodes: Node[];
   edges: Edge[];
-  stations: Record<string, number>; // stop_id -> node index
+  stations: Record<string, number>; // station id -> node index
 }
 
 export interface WayGeometry {
@@ -60,7 +60,7 @@ export function nearestNodeInfo(nodes: Node[], point: Node): { index: number; di
 }
 
 // Grid index for snap lookups: a country-wide graph has millions of nodes, so scanning all of
-// them per GTFS stop (or per fixture stop at runtime) is too slow. 0.01° is ~1.1 km.
+// them per station (or per fixture stop at runtime) is too slow. 0.01° is ~1.1 km.
 const GRID_CELL_DEG = 0.01;
 const gridCache = new WeakMap<Node[], Map<string, number[]>>();
 

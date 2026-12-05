@@ -1,40 +1,59 @@
 import type { FastifyInstance } from 'fastify';
-import { relevantServiceDates, type FeedMode, type Health } from '@belgiantrain/shared';
-import { serviceActiveOn } from '../gtfs/parse.js';
+import type { Health } from '@belgiantrain/shared';
 import type { Config } from '../config.js';
 import type { Engine } from '../engine/engine.js';
 import type { GeometryService } from '../geometry/service.js';
-import type { ScheduleStore } from '../gtfs/store.js';
+import type { IrailFeed } from '../irail/feed.js';
+import type { Perf } from '../perf.js';
+import { registerPmtiles, registerSmallGeoJson } from './files.js';
 
 export interface RouteDeps {
   config: Config;
-  store: ScheduleStore;
+  feed: IrailFeed;
   engine: Engine;
   geometry: GeometryService;
-  mode: () => FeedMode;
   now: () => number;
-  realtimeStatus: () => { lastFetchMs: number | null; ageSec: number | null; stale: boolean; unmatched: number };
+  perf?: Perf;
 }
 
-export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const { config, store, engine, geometry, mode, now, realtimeStatus } = deps;
+export const ATTRIBUTION = 'Source: iRail API · SNCB/NMBS';
 
-  app.get('/api/stations', async (_request, reply) => {
+export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
+  const { config, feed, engine, geometry, now, perf } = deps;
+  const schedule = () => feed.schedule;
+
+  app.get('/api/stations', async (request, reply) => {
+    // Vehicles can add stations the list lacked; the count changes the ETag.
+    const etag = `W/"stations-${schedule().stations.size}"`;
     reply.header('Cache-Control', 'public, max-age=3600');
-    return [...store.schedule.stations.values()];
+    reply.header('ETag', etag);
+    if (request.headers['if-none-match'] === etag) return reply.code(304).send();
+    return [...schedule().stations.values()].map((station) => ({
+      ...station,
+      importance: feed.importanceOf(station.id),
+    }));
+  });
+
+  app.get('/api/trips/:tripId/geometry', async (request, reply) => {
+    const { tripId } = request.params as { tripId: string };
+    if (!schedule().tripsById.has(tripId)) return reply.code(404).send({ error: 'Unknown trip' });
+    const trip = geometry.trip(tripId);
+    if (!trip) return reply.code(404).send({ error: 'No geometry for this trip' });
+    const etag = `W/"${tripId}-${Math.round(trip.lengthM)}-${trip.points.length}"`;
+    // A diverted train gets a new stop list, so the polyline is not immutable.
+    reply.header('Cache-Control', 'public, max-age=300');
+    reply.header('ETag', etag);
+    if (request.headers['if-none-match'] === etag) return reply.code(304).send();
+    return trip;
   });
 
   app.get('/api/geometry/:from/:to', async (request, reply) => {
     const { from, to } = request.params as { from: string; to: string };
-    if (!store.schedule.stations.has(from) || !store.schedule.stations.has(to)) {
+    if (!schedule().stations.has(from) || !schedule().stations.has(to)) {
       return reply.code(404).send({ error: 'Unknown station' });
     }
-    const query = request.query as { shapeId?: string; fromDist?: string; toDist?: string };
-    const shapeId = query.shapeId || null;
-    const fromDist = query.fromDist ? Number(query.fromDist) : null;
-    const toDist = query.toDist ? Number(query.toDist) : null;
     reply.header('Cache-Control', 'public, max-age=86400');
-    const result = geometry.get(from, to, shapeId, fromDist, toDist);
+    const result = geometry.get(from, to);
     return {
       id: result.id,
       points: result.points,
@@ -46,69 +65,71 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 
   app.get('/api/trains/:tripId', async (request, reply) => {
     const { tripId } = request.params as { tripId: string };
-    const trip = store.schedule.tripsById.get(tripId);
-    if (!trip) return reply.code(404).send({ error: 'Unknown trip' });
-    const schedule = store.schedule;
-    // Try today first, then yesterday: a trip past 24:00 belongs to the previous service date.
-    for (const date of [...relevantServiceDates(now())].reverse()) {
-      if (!serviceActiveOn(schedule, trip.serviceId, date)) continue;
-      const detail = engine.detail(tripId, date, now());
-      if (detail) return detail;
-    }
+    if (!schedule().tripsById.has(tripId)) return reply.code(404).send({ error: 'Unknown trip' });
+    const query = request.query as { window?: string };
+    const at = now();
+    const window = query.window === '1';
+    const etag = `W/"${tripId}-${Math.floor(at / 5000)}"`;
+    reply.header('Cache-Control', 'private, max-age=5');
+    reply.header('ETag', etag);
+    if (request.headers['if-none-match'] === etag) return reply.code(304).send();
+    // Trip ids include the service date, so there is exactly one candidate.
+    const detail = engine.detail(tripId, at, { window });
+    if (detail) return detail;
     return reply.code(404).send({ error: 'Trip is not currently running' });
   });
 
-  // Serve an offline-generated GeoJSON/PMTiles file from data/ if present.
-  const serveDataFile = (urlPath: string, fileName: string, contentType: string) => {
-    app.get(urlPath, async (_request, reply) => {
-      const { readFile } = await import('node:fs/promises');
-      const { join } = await import('node:path');
-      try {
-        const buffer = await readFile(join(config.dataDir, fileName));
-        reply.header('Content-Type', contentType);
-        reply.header('Cache-Control', 'public, max-age=86400');
-        return reply.send(buffer);
-      } catch {
-        return reply.code(404).send({ error: 'Not generated yet' });
-      }
-    });
-  };
-  serveDataFile('/api/rail-lines', 'rail-lines.geojson', 'application/geo+json');
-  serveDataFile('/api/buildings', 'buildings.pmtiles', 'application/x-pmtiles');
-  serveDataFile('/api/buildings.geojson', 'buildings.geojson', 'application/geo+json');
+  // PMTiles only for the large offline datasets. Range requests keep MapLibre's tile
+  // reads small instead of downloading a 14 MB rail or 66 MB building GeoJSON.
+  registerPmtiles(app, config, '/api/rail-lines.pmtiles', 'rail-lines.pmtiles');
+  registerPmtiles(app, config, '/api/buildings.pmtiles', 'buildings.pmtiles');
+  registerPmtiles(app, config, '/api/buildings', 'buildings.pmtiles');
+  // Tiny dev fixtures still work; a multi-megabyte GeoJSON request is rejected.
+  registerSmallGeoJson(app, config, '/api/rail-lines', 'rail-lines.geojson', 2 * 1024 * 1024);
+  registerSmallGeoJson(app, config, '/api/buildings.geojson', 'buildings.geojson', 5 * 1024 * 1024);
 
   app.get('/api/health', async (_request, reply): Promise<Health> => {
     reply.header('Cache-Control', 'no-store');
-    const staticState = store.status;
     return {
-      mode: mode(),
-      staticFeed: {
-        source: staticState.source,
-        version: staticState.version,
-        date: config.datasetDate ?? staticState.datasetDate,
-        loadedAtMs: staticState.loadedAtMs,
-      },
-      realtime: realtimeStatus(),
+      mode: feed.mode,
+      irail: feed.status(),
       activeTrains: engine.activeCount,
       nowMs: now(),
+      ready: feed.ready,
+      progress: feed.ready ? 'ready' : 'loading stations',
+      ...(perf ? { perf: perf.snapshot() } : {}),
     };
   });
 
   app.get('/api/config', async (_request, reply) => {
     reply.header('Cache-Control', 'public, max-age=60');
     return {
-      mode: mode(),
-      mapStyleUrl: config.mapStyleUrl,
+      mode: feed.mode,
+      mapStyleLight: config.mapStyleLight,
+      mapStyleDark: config.mapStyleDark,
+      terrainEnabled: config.terrainEnabled,
       terrainTilesUrl: config.terrainTilesUrl,
       terrainExaggeration: config.terrainExaggeration,
       railLinesUrl: config.railLinesUrl,
       buildingTilesUrl: config.buildingTilesUrl,
       openRailwayMapStyle: config.openRailwayMapStyle,
       openRailwayMapTileSize: config.openRailwayMapTileSize,
-      attribution: `Source: SNCB/NMBS - Open Data - ${config.datasetDate ?? store.status.datasetDate ?? 'unknown'}`,
+      attribution: ATTRIBUTION,
       maxSpeedKmh: config.maxSpeedKmh,
       clockOffsetMs: 0, // the browser derives this from serverNowMs
       wsUrl: '/ws',
+      projection: config.projection,
+      startPitch: config.startPitch,
+      allowFlat: config.allowFlat,
+      minPitch: config.minPitch,
+      mapBounds: config.mapBounds,
+      outsideMode: config.outsideMode,
+      carLodMinPx: config.carLodMinPx,
+      carWidthM: config.carWidthM,
+      carHeightM: config.carHeightM,
+      maxCarTrains: config.maxCarTrains,
+      compositionEnabled: config.compositionEnabled,
+      compositionFetchMinZoom: config.compositionFetchMinZoom,
     };
   });
 }

@@ -1,16 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { parseOsmXml } from '../src/geometry/osm.js';
-import { graphFromWays } from '../src/geometry/railGraph.js';
 import { GeometryService } from '../src/geometry/service.js';
-import { parseGtfsZip } from '../src/gtfs/parse.js';
-
-function tempDataDir(): string {
-  return mkdtempSync(join(tmpdir(), 'belgiantrain-'));
-}
+import { graphFixture, shortSchedule, tempDataDir } from './helpers.js';
 
 function pointToSegmentM(p: { lat: number; lon: number }, a: [number, number], b: [number, number]): number {
   // a,b are [lat,lon] (OSM coords). Approximate with equirectangular.
@@ -31,7 +25,7 @@ function pointToSegmentM(p: { lat: number; lon: number }, a: [number, number], b
 }
 
 describe('rail lines vs geometry cache', () => {
-  it('keeps routed geometry on the exported rail lines', async () => {
+  it('keeps routed geometry on the exported rail lines', () => {
     const osm = readFileSync('fixtures/rail.osm', 'utf8');
     const allLines = parseOsmXml(osm, { routableOnly: false });
     const segments: Array<[[number, number], [number, number]]> = [];
@@ -41,26 +35,14 @@ describe('rail lines vs geometry cache', () => {
       }
     }
 
-    const schedule = await parseGtfsZip(readFileSync('fixtures/gtfs.zip'));
+    const schedule = shortSchedule();
     const dataDir = tempDataDir();
-    const graph = graphFromWays(parseOsmXml(osm));
-    const { nodes } = graph;
-    const coords: Record<string, [number, number]> = {
-      BRU: [50.8359, 4.3367],
-      BRN: [50.86, 4.36],
-      ANT: [51.2172, 4.421],
-    };
-    const stations: Record<string, number> = {};
-    const { nearestNode } = await import('../src/geometry/railGraph.js');
-    for (const [id, point] of Object.entries(coords)) {
-      const idx = nearestNode(nodes, point, 10);
-      if (idx !== null) stations[id] = idx;
-    }
-    writeFileSync(join(dataDir, 'rail-graph.json'), JSON.stringify({ nodes, edges: graph.edges, stations }));
+    writeFileSync(join(dataDir, 'rail-graph.json'), JSON.stringify(graphFixture()));
 
     const config = { ...loadConfig({}), dataDir };
     const service = new GeometryService(config, () => schedule, () => undefined);
     const geometry = service.get('BRU', 'ANT');
+    expect(geometry.approximate).toBe(false);
 
     for (const point of geometry.points) {
       const nearest = Math.min(...segments.map((seg) => pointToSegmentM(point, seg[0], seg[1])));

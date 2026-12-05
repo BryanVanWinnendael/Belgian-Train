@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', 'data/**', 'fixtures/*.zip'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', 'data/**', 'fixtures/*.zip', 'test-results/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

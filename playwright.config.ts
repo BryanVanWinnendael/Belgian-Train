@@ -6,6 +6,8 @@ import { defineConfig, devices } from 'playwright/test';
  */
 export default defineConfig({
   testDir: './e2e',
+  // perf.spec.ts runs against the production build via `npm run perf`.
+  testIgnore: 'perf.spec.ts',
   timeout: 90_000,
   expect: { timeout: 30_000 },
   fullyParallel: false,
@@ -23,10 +25,11 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         PORT: '3101',
-        GTFS_STATIC_PATH: 'fixtures/gtfs.zip',
-        MOCK_REALTIME: 'true',
+        // Offline iRail fixture: no network requests, deterministic trains.
+        IRAIL_FIXTURE: 'fixtures/irail.json',
         DEMO_TIME: '08:15',
         LOG_LEVEL: 'warn',
+        COMPOSITION_ENABLED: 'false',
       },
     },
     {

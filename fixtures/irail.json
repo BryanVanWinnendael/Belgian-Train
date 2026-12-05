@@ -1,0 +1,57 @@
+{
+  "stations": [
+    { "id": "BE.NMBS.008814001", "name": "Brussel-Zuid/Midi", "lat": 50.8359, "lon": 4.3367 },
+    { "id": "BE.NMBS.008812005", "name": "Brussel-Noord/Nord", "lat": 50.86, "lon": 4.36 },
+    { "id": "BE.NMBS.008821006", "name": "Antwerpen-Centraal", "lat": 51.2172, "lon": 4.421 },
+    { "id": "BE.NMBS.008841004", "name": "Liège-Guillemins", "lat": 50.6243, "lon": 5.5667 },
+    { "id": "BE.NMBS.008892007", "name": "Gent-Sint-Pieters", "lat": 51.0198, "lon": 3.7095 }
+  ],
+  "trips": [
+    {
+      "vehicle": "IC3033",
+      "stops": [
+        { "station": "BE.NMBS.008814001", "time": "08:00" },
+        { "station": "BE.NMBS.008812005", "arr": "08:08", "dep": "08:09" },
+        { "station": "BE.NMBS.008821006", "time": "08:30" }
+      ]
+    },
+    {
+      "vehicle": "IC3035",
+      "stops": [
+        { "station": "BE.NMBS.008821006", "time": "08:35" },
+        { "station": "BE.NMBS.008812005", "arr": "08:57", "dep": "08:58" },
+        { "station": "BE.NMBS.008814001", "time": "09:05" }
+      ]
+    },
+    {
+      "vehicle": "IC3521",
+      "canceled": true,
+      "stops": [
+        { "station": "BE.NMBS.008814001", "time": "09:00" },
+        { "station": "BE.NMBS.008812005", "arr": "09:08", "dep": "09:09" },
+        { "station": "BE.NMBS.008841004", "time": "10:05" }
+      ]
+    },
+    {
+      "vehicle": "S103",
+      "stops": [
+        { "station": "BE.NMBS.008814001", "time": "09:10" },
+        { "station": "BE.NMBS.008892007", "time": "09:45", "delay": 120 }
+      ]
+    },
+    {
+      "vehicle": "L5080",
+      "stops": [
+        { "station": "BE.NMBS.008892007", "time": "09:20" },
+        { "station": "BE.NMBS.008814001", "time": "10:00" }
+      ]
+    },
+    {
+      "vehicle": "P7001",
+      "stops": [
+        { "station": "BE.NMBS.008814001", "time": "23:50" },
+        { "station": "BE.NMBS.008821006", "time": "24:20" }
+      ]
+    }
+  ]
+}

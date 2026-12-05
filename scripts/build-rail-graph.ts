@@ -7,19 +7,24 @@
  *
  * Input can be an Overpass JSON response (out geom) or an OSM XML file. PBF is not parsed
  * in-process: convert it first with `osmium cat belgium.osm.pbf -o belgium.osm`.
+ *
+ * Stations are pre-snapped to the graph. They come from `--stations <file>` (an iRail fixture
+ * or data/irail-stations.json), else the server's saved list, else one iRail /v1/stations call.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
-import { parseGtfsZip } from '../server/src/gtfs/parse.js';
+import { loadConfig } from '../server/src/config.js';
+import { geometryCachePath } from '../server/src/geometry/codec.js';
 import { isRoutableRail, parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
 import { graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
+import { loadStations } from './irail-data.js';
 
 interface Args {
   input: string | null;
   url: string | null;
   out: string;
   linesOut: string | null;
-  gtfs: string;
+  stations: string | null;
   maxSnapM: number;
 }
 
@@ -32,7 +37,7 @@ function parseArgs(argv: string[]): Args {
     url: null,
     out: 'data/rail-graph.json',
     linesOut: 'data/rail-lines.geojson',
-    gtfs: process.env.GTFS_STATIC_PATH ?? 'fixtures/gtfs.zip',
+    stations: null,
     maxSnapM: 300,
   };
   const positional: string[] = [];
@@ -51,10 +56,10 @@ function parseArgs(argv: string[]): Args {
     } else if (arg === '--out') args.out = value();
     else if (arg === '--lines-out') args.linesOut = value();
     else if (arg === '--no-lines') args.linesOut = null;
-    else if (arg === '--gtfs') args.gtfs = value();
+    else if (arg === '--stations') args.stations = value();
     else if (arg === '--max-snap') args.maxSnapM = Number(value());
     else if (arg === '--help' || arg === '-h') {
-      console.log('usage: build-rail-graph [--in file.osm|file.json] [--url overpass] [--out data/rail-graph.json] [--gtfs fixtures/gtfs.zip] [--max-snap 300]');
+      console.log('usage: build-rail-graph [--in file.osm|file.json] [--url overpass] [--out data/rail-graph.json] [--stations fixtures/irail.json] [--max-snap 300]');
       process.exit(0);
     } else if (arg.startsWith('-')) {
       throw new Error(`unknown argument: ${arg}`);
@@ -67,8 +72,9 @@ function parseArgs(argv: string[]): Args {
   if (positional[0]) args.input = positional[0];
   if (positional[1]) args.out = positional[1];
   args.out = resolve(args.out);
-  args.gtfs = resolve(args.gtfs);
   if (args.input) args.input = resolve(args.input);
+  // The demo graph pairs with the demo stations; no network call needed.
+  if (!args.stations && args.input === resolve('fixtures/rail.osm')) args.stations = 'fixtures/irail.json';
   return args;
 }
 
@@ -133,32 +139,32 @@ async function main(): Promise<void> {
 
 
   const graph: RailGraph = { nodes, edges, stations: {} };
-  if (args.gtfs) {
-    try {
-      const schedule = await parseGtfsZip(readFileSync(args.gtfs));
-      for (const station of schedule.stations.values()) {
-        const index = nearestNode(nodes, [station.lat, station.lon], args.maxSnapM);
-        if (index !== null) graph.stations[station.id] = index;
-      }
-      console.log(`snapped ${Object.keys(graph.stations).length}/${schedule.stations.size} stations within ${args.maxSnapM} m`);
-      const ratio = Object.keys(graph.stations).length / Math.max(1, schedule.stations.size);
-      if (ratio < 0.5) {
-        console.warn(
-          `WARNING: only ${(ratio * 100).toFixed(1)}% of GTFS stops snapped to the rail graph; most segments will use the straight-line fallback`,
-        );
-      }
-    } catch (error) {
-      console.warn(`no GTFS stations snapped: ${error instanceof Error ? error.message : String(error)}`);
+  const config = loadConfig({ ...process.env, DATA_DIR: dirname(args.out) });
+  try {
+    const { stations } = await loadStations(config, args.stations);
+    for (const station of stations.values()) {
+      const index = nearestNode(nodes, [station.lat, station.lon], args.maxSnapM);
+      if (index !== null) graph.stations[station.id] = index;
     }
+    console.log(`snapped ${Object.keys(graph.stations).length}/${stations.size} stations within ${args.maxSnapM} m`);
+    const ratio = Object.keys(graph.stations).length / Math.max(1, stations.size);
+    if (ratio < 0.5) {
+      console.warn(
+        `WARNING: only ${(ratio * 100).toFixed(1)}% of stations snapped to the rail graph (stations abroad never do); ` +
+          'many segments will use the straight-line fallback',
+      );
+    }
+  } catch (error) {
+    console.warn(`no stations snapped: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   mkdirSync(dirname(args.out), { recursive: true });
   writeFileSync(args.out, JSON.stringify(graph));
-  // Route paths are only valid for the graph they were computed on. Drop the cache so a
-  // regenerated graph is not shadowed by synthetic/fixture routes.
-  const routesFile = resolve(dirname(args.out), 'rail-routes.json');
-  rmSync(routesFile, { force: true });
-  console.log(`wrote ${args.out} (cleared ${routesFile})`);
+  // Routes are only valid for the graph they were computed on; drop the segment cache so
+  // the server re-routes on the new graph.
+  const cacheFile = geometryCachePath(dirname(args.out));
+  if (existsSync(cacheFile)) rmSync(cacheFile);
+  console.log(`wrote ${args.out} (cleared ${cacheFile})`);
 }
 
 main().catch((error: unknown) => {

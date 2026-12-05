@@ -20,9 +20,10 @@ COPY --from=build /app/shared/package.json ./shared/package.json
 COPY --from=build /app/shared/dist ./shared/dist
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist
+# fixtures/irail.json powers the offline demo (IRAIL_FIXTURE=fixtures/irail.json).
 COPY --from=build /app/fixtures ./fixtures
 
-# The server writes geometry/routes caches into ./data.
+# The server writes the geometry cache and saved iRail stations/trips into ./data.
 RUN mkdir -p data && chown -R node:node data
 USER node
 

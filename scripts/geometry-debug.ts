@@ -1,45 +1,31 @@
 /**
- * Prints the resolved geometry for one stop pair and optionally exports it as GeoJSON.
+ * Prints the resolved geometry for one station pair and optionally exports it as GeoJSON.
  *
  * Usage:
- *   npm run geometry:debug -- BRU ANT
- *   npm run geometry:debug -- BRU ANT --shape sh_bru_ant --from-dist 0 --to-dist 43000 --geojson data/bru-ant.geojson
- *   npm run geometry:debug -- gs:nmbssncb:8821006 gs:nmbssncb:8821006 --gtfs data/static.gtfs.zip
+ *   npm run geometry:debug -- BE.NMBS.008814001 BE.NMBS.008821006
+ *   npm run geometry:debug -- BE.NMBS.008814001 BE.NMBS.008821006 --geojson data/bru-ant.geojson
+ *   npm run geometry:debug -- BE.NMBS.008814001 BE.NMBS.008821006 --stations fixtures/irail.json
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, writeFileSync } from 'node:fs';
 import { loadConfig } from '../server/src/config.js';
 import { GeometryService, type GeometryLevel } from '../server/src/geometry/service.js';
-import { parseGtfsZip } from '../server/src/gtfs/parse.js';
+import { loadStations } from './irail-data.js';
 
 interface Args {
   from: string;
   to: string;
-  gtfs: string;
-  shapeId: string | null;
-  fromDist: number | null;
-  toDist: number | null;
+  stations: string | null;
   geojson: string | null;
 }
 
 function usage(): never {
-  console.log(
-    'usage: geometry-debug <fromStopId> <toStopId> [--shape id] [--from-dist m] [--to-dist m] [--gtfs path] [--geojson out.geojson]',
-  );
+  console.log('usage: geometry-debug <fromStationId> <toStationId> [--stations file.json] [--geojson out.geojson]');
   process.exit(1);
 }
 
 function parseArgs(argv: string[]): Args {
   const positional: string[] = [];
-  const args: Args = {
-    from: '',
-    to: '',
-    gtfs: process.env.GTFS_STATIC_PATH || (existsSync('data/static.gtfs.zip') ? 'data/static.gtfs.zip' : 'fixtures/gtfs.zip'),
-    shapeId: null,
-    fromDist: null,
-    toDist: null,
-    geojson: null,
-  };
+  const args: Args = { from: '', to: '', stations: null, geojson: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     const value = (): string => {
@@ -48,10 +34,7 @@ function parseArgs(argv: string[]): Args {
       i += 1;
       return next;
     };
-    if (arg === '--gtfs') args.gtfs = value();
-    else if (arg === '--shape') args.shapeId = value();
-    else if (arg === '--from-dist') args.fromDist = Number(value());
-    else if (arg === '--to-dist') args.toDist = Number(value());
+    if (arg === '--stations') args.stations = value();
     else if (arg === '--geojson') args.geojson = value();
     else if (arg === '--help' || arg === '-h') usage();
     else if (arg.startsWith('-')) throw new Error(`unknown argument: ${arg}`);
@@ -64,25 +47,23 @@ function parseArgs(argv: string[]): Args {
 }
 
 const levelText: Record<GeometryLevel, string> = {
-  shape: 'shapes.txt',
   osm: 'OSM rail graph',
   straight: 'straight-line fallback (APPROXIMATE)',
 };
 
 async function main(): Promise<void> {
+  if (existsSync('.env')) process.loadEnvFile('.env');
   const args = parseArgs(process.argv.slice(2));
-  const config = loadConfig({ ...process.env, GTFS_STATIC_PATH: resolve(args.gtfs) });
-  const schedule = await parseGtfsZip(readFileSync(config.gtfsStaticPath));
-  for (const stopId of [args.from, args.to]) {
-    if (!schedule.stations.has(stopId)) {
-      throw new Error(
-        `unknown stop id "${stopId}" in ${resolve(args.gtfs)}; check the id or pass --gtfs <feed.zip>`,
-      );
+  const config = loadConfig();
+  const schedule = await loadStations(config, args.stations);
+  for (const stationId of [args.from, args.to]) {
+    if (!schedule.stations.has(stationId)) {
+      throw new Error(`unknown station id "${stationId}"; iRail ids look like BE.NMBS.008814001`);
     }
   }
   const service = new GeometryService(config, () => schedule, console.log, console.warn);
 
-  const geometry = service.get(args.from, args.to, args.shapeId, args.fromDist, args.toDist);
+  const geometry = service.get(args.from, args.to);
   const level = service.levelOf(geometry.id) ?? 'straight';
   const diagnosis = service.diagnose(args.from, args.to);
   const describe = (info: typeof diagnosis.from): string =>

@@ -63,7 +63,7 @@ function pointAtDistanceRaw(geometry: SegmentGeometry, metres: number): GeoPoint
   return { lon: start.lon + (end.lon - start.lon) * f, lat: start.lat + (end.lat - start.lat) * f };
 }
 
-/** Nearest point on a polyline, used to cut shapes at stops. */
+/** Nearest point on a polyline. */
 export function nearestOnPath(point: GeoPoint, points: GeoPoint[]): { index: number; distanceM: number } {
   let best = { index: 0, distanceM: Number.POSITIVE_INFINITY };
   for (let i = 0; i < points.length; i += 1) {

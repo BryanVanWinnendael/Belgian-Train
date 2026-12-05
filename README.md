@@ -1,122 +1,208 @@
-# Live 3D map of Belgian trains (SNCB/NMBS)
+# Live map of Belgian trains (SNCB/NMBS)
 
-Shows running SNCB/NMBS trains on an interactive 3D map. Positions and speeds are **estimated**
-from the timetable plus GTFS-Realtime delays — there is no public train GPS feed. The UI says so in
-the header, footer and detail panel.
+Shows running SNCB/NMBS trains on an interactive BeRails-like map. All train data — stations,
+timetables, delays, cancellations and compositions — comes from the [iRail API](https://docs.irail.be).
+Positions and speeds are **estimated** from the scheduled times plus the reported delays — there is no
+public train GPS feed. The UI says so in the footer and detail panel.
 
-> **Licence check required before publishing:** SNCB's GTFS and GTFS-RT data are free but require a
-> signed licence agreement. The owner must read and accept the current licence terms on
-> [belgiantrain.be](https://www.belgiantrain.be) before making this site public. The API key must
-> stay on the backend; never put it in the browser bundle or commit it.
+Trains use three levels of detail: a dot when zoomed out, an upright line-number pill at city zoom,
+and true-scale 3D cars (with real iRail compositions) at street zoom.
+
+> **Be a good iRail citizen:** iRail is a free community API. Set `IRAIL_USER_AGENT` to your own
+> app name, website and contact address, stay within the configured request rate (max 3 req/s), and
+> consider supporting the project ([docs.irail.be](https://docs.irail.be)).
 
 ## Status
 
-Milestone 7 — hardened and production-ready. All seven milestones are implemented: static GTFS
-ingest, the schedule/delay position engine, GTFS-RT + mock mode, rail-following geometry, the 3D
-map, search/detail/follow, Docker packaging and end-to-end tests. Decisions that are not obvious
-from the code are in [`DECISIONS.md`](./DECISIONS.md).
+Milestone 12 — iRail only. The GTFS / GTFS-RT pipeline is gone; the server builds the timetable from
+iRail liveboards and vehicle journeys under one configurable request budget. Everything else remains:
+the position engine, rail-following geometry, the MapLibre + deck.gl map, search/detail/follow,
+compositions, Docker packaging and end-to-end tests.
+Decisions that are not obvious from the code are in [`DECISIONS.md`](./DECISIONS.md).
 
 ## Quick start
 
 ```bash
 npm install
-npm run fixtures
 cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 npm run check             # type-check, lint, unit + integration tests
 npm run dev               # server on :3001, web on :5173
 ```
 
-The server loads `.env` automatically when started from the repo. For the tiny fixture feed, set:
+The server loads `.env` automatically when started from the repo and talks to `api.irail.be`. Trains
+appear as they are discovered: the first ones within seconds, the whole network within a few minutes
+(see [iRail feed](#iRail-feed)). For an offline demo, set:
 
 ```dotenv
-GTFS_STATIC_PATH=fixtures/gtfs.zip
-MOCK_REALTIME=true
+IRAIL_FIXTURE=fixtures/irail.json
 DEMO_TIME=08:15
 ```
 
+The fixture answers the same iRail endpoints offline with six trips (including a 24:20 arrival).
 `DEMO_TIME` anchors the clock at 08:15 Brussels time on startup and then runs in real time, so the
-six fixture trips are visible. Without it, the fixture feed is almost always outside its few minutes
-of service.
+fixture trips are visible.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Server + Vite dev server with HMR and `/api` + `/ws` proxy |
-| `npm run check` | Type-check, ESLint and Vitest (unit + server integration) |
+| `npm run check` | Type-check, ESLint, Vitest (unit + server integration) and the web size budget |
+| `npm run check:size` | Build the web bundle and fail if a JS/CSS file >500 KB gz or initial JS >700 KB gz |
 | `npm run test:e2e` | Playwright smoke tests on dedicated ports (3101/5174), desktop and mobile |
+| `npm run build:data` | `build:pmtiles` + `build:geometry`: PMTiles for rails/buildings and a warmed geometry cache in `data/` (not committed) |
+| `npm run perf` | Playwright perf run on the production build (port 3201), unthrottled + Fast 4G, writes `test-results/perf/`. `PERF_FIXTURE=1` uses the offline iRail fixture. See `docs/PERFORMANCE.md` |
 | `npm run build` | Build shared, server and the static web bundle |
 | `npm run start -w @belgiantrain/server` | Run the built server; it also serves `web/dist` |
 | `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
-| `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json --gtfs data/static.gtfs.zip` | Build the OSM rail graph (and `rail-lines.geojson`) |
-| `npx tsx scripts/geometry-debug.ts BRU ANT --gtfs fixtures/gtfs.zip --geojson data/bru-ant.geojson` | Print the resolved geometry for a stop pair and export it |
-| `npm run fixtures` | Rebuild `fixtures/gtfs.zip` from `fixtures/gtfs/` |
+| `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json` | Build the OSM rail graph (and `rail-lines.geojson`), snapping iRail stations |
+| `npm run style:build` | Regenerate `web/public/style/belgian.light.json` and `belgian.dark.json` from the committed Liberty base and palettes |
+| `npm run composition-stats` | Summarise cached iRail compositions to fill `config/composition-defaults.json` |
+| `npx tsx scripts/geometry-debug.ts BE.NMBS.008814001 BE.NMBS.008821006 --geojson data/bru-ant.geojson` | Print the resolved geometry for a station pair and export it |
 
 Playwright needs its browser once: `npx playwright install chromium`.
 
 ## Architecture
 
 ```
-SNCB static GTFS ─┐
-                  ├─> GTFS store (in memory) ─> position engine ─> REST + WebSocket ─> browser
-SNCB GTFS-RT   ───┘          │                       │                                  │
-(mock / live / schedule)     └─ service calendar     └─ rail geometry ──────────────────┘
+api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in memory) ─> position engine ─> REST + WebSocket ─> browser
+  stations, liveboards,                          │                                       │
+  vehicles, compositions                         └─ warms rail geometry ─────────────────┘
 ```
 
-- `shared/` — pure TypeScript: API types, GTFS time maths (including >24:00 and DST), geometry,
-  and the single `positionAt` interpolation used by server tests and the browser animation.
-- `server/` — Fastify. GTFS zip parsing, the in-memory store, GTFS-RT protobuf decoding, delay
-  propagation, the position engine, geometry (shapes → OSM graph → straight fallback), REST and a
-  WebSocket that sends a snapshot on connect and diffs once per second.
+- `shared/` — pure TypeScript: API types, service-day time maths (including >24:00 and DST),
+  geometry, and the single `positionAt` interpolation used by server tests and the browser animation.
+- `server/` — Fastify. The iRail client (rate limit, User-Agent, 429 backoff), the feed scheduler
+  that turns liveboards and vehicle journeys into trips, the position engine, geometry (OSM graph →
+  straight fallback), compositions, REST and a WebSocket that sends a snapshot on connect and diffs
+  once per second.
 - `web/` — Vite + MapLibre GL JS 6 + deck.gl 9 (interleaved). The browser only receives state
   changes; positions, trails and camera follow are animated locally at the display refresh rate.
-- `fixtures/` — a hand-written 6-trip feed (including a 24:20 trip) and a synthetic OSM rail extract.
-- `data/` — downloaded feed cache, rail graph and route cache (gitignored).
+- `fixtures/` — `irail.json`, a hand-written offline iRail stand-in (5 stations, 6 trips, a delay and
+  a cancellation), and a synthetic OSM rail extract.
+- `data/` — rail graph, geometry cache, saved iRail stations/trips and composition cache (gitignored).
+
+## iRail feed
+
+There is no full timetable download, so the server builds one from iRail, **one request at a time**
+through a single token bucket shared with the composition fetcher:
+
+- **Liveboards** (`/v1/liveboard`) of Belgian stations discover departing trains. The station that has
+  waited longest, weighted by how busy it is, goes first; none is read more than once a minute.
+- **Vehicles** (`/v1/vehicle`) give each new train's full stop list with per-stop delays and
+  cancellations. Newly discovered trains are fetched earliest-departure first.
+- **Refreshes**: when nothing new is waiting, the running (or about-to-depart) train with the oldest
+  data is fetched again, at most once a minute per train.
+
+`IRAIL_MAX_RPS` (default 2, capped at iRail's documented 3 requests/second) is the accuracy knob:
+higher means every loop is shorter, so delays are fresher and new trains appear sooner; lower is
+gentler on iRail but the data gets older. The health pill shows how old the oldest running train's
+data is (`iRail live · ≤N min old`); its tooltip shows trips, stations, the request rate and the
+liveboard cycle. A `429` pauses every request for the `Retry-After` period.
+
+In live mode the station list and known trips are saved to `data/irail-stations.json` and
+`data/irail-trips.json`, so a restart shows trains immediately and only refreshes them.
 
 The WebSocket payloads are small: a snapshot on connect and then only changed trains. The client
 derives its clock offset from `serverNowMs`, so a slow browser clock does not move trains.
 
 ## Map
 
-OpenFreeMap's Liberty style, a Terrarium DEM for terrain, MapLibre sky and extruded buildings.
-Trains are lifted by sampled terrain height. Globe is the default projection; one button switches to
-Mercator. **OpenRailwayMap overlay (optional).** The toggle in the header adds a raster overlay from
-`tiles.openrailwaymap.org`. Its public tile server usage policy was not verified; check it (or
-self-host) before deploying with real traffic. The tile URL and size are config (`OPENRAILWAYMAP_STYLE`,
-`OPENRAILWAYMAP_TILE_SIZE`). Attribution: OpenStreetMap contributors and OpenRailwayMap (CC-BY-SA 2.0).
-dev worker fails to load (see `DECISIONS.md`).
+The map is restricted to the Benelux: `MAP_BOUNDS` defaults to `2.2,49.2,7.6,53.8` and a
+viewport-aware `minZoom` is recomputed on resize, so panning or zooming out cannot leave the region.
+`OUTSIDE_MODE=fade` (default) covers everything outside BE/NL/LU with a palette-tinted mask built from
+Natural Earth (`web/public/data/benelux-mask.geojson`); `hide` makes it opaque and `none` disables it.
+The mask and country outlines are committed, so the app works without a build step.
+
+The style is generated, not fetched at runtime: `web/src/style/liberty.base.json` is the committed
+OpenFreeMap Liberty style, and `npm run style:build` overrides its paint with
+`palette.light.ts` / `palette.dark.ts`. Dark mode is remembered in `localStorage` and otherwise follows
+`prefers-color-scheme`; switching calls `map.setStyle` with the other generated file. Liberty's own
+rail layers are hidden, because the app draws its own OSM rail layer.
+
+`START_PITCH=0` and `ALLOW_FLAT=true` (defaults) open the map flat with a **3D/2D** button in the
+right-hand control stack. Set `ALLOW_FLAT=false` to remove the toggle and enforce `MIN_PITCH=30`.
+`PROJECTION=mercator|globe` picks the projection (globe is experimental in deck.gl). `TERRAIN=false`
+by default. Buildings and rail details appear only when pitched or zoomed in far enough.
+
+### Trains and stations
+
+Train markers have three levels of detail:
+
+1. **Dot** below zoom 9.5 — no text, faded between 9 and 9.5.
+2. **Numbered pill** at city zoom — horizontal and upright so it reads at any track bearing, coloured
+   per line with a white outline.
+3. **True-scale cars** once the projected length reaches `CAR_LOD_MIN_PX` (28 px) — real unit lengths
+   from iRail minus a 0.4 m gap, `CAR_WIDTH_M=2.9`, `CAR_HEIGHT_M=4`, following the curved trip
+   polyline, with a floating label. Cross-fades over the last 8 px, capped at `MAX_CAR_TRAINS=400`.
+
+Line colours come from `web/src/style/line-colors.json`; unknown lines get a deterministic fallback
+colour. Delayed trains get an amber/red ring and badge, cancelled trains are hidden, and estimated
+compositions are drawn slightly transparent. The selected train can show its remaining route.
+
+Stations come from the iRail station list: white circles with a grey outline, radius from how many
+known trains stop there, labels from zoom 9 (major) and 12 (all). Clicking a station opens a popup with upcoming
+departures derived from the trains already in memory — no extra request.
+
+The right-hand stack holds compass, 3D/2D, dark mode, layers, locate, fullscreen and zoom. The
+top-left count pill opens search, category filters, a delayed-only switch and the train list. Map
+attribution is the compact “i” bottom-right; the data attribution is in the footer.
 
 ## Using the map
 
 - **Search** matches the train label, headsign and current/next station.
-- **Category** and **delay** chips filter the list. The selected train stays on the map even when a
-  filter would hide it.
+- **Category** and **delay** filters live in the top-left count-pill dropdown. The selected train stays
+  on the map even when a filter would hide it.
 - Click a marker or a row for predicted arrival/departure per stop, the delay against the timetable,
-  and a note when the route is an approximate straight line.
+  the train composition, and a note when the route is an approximate straight line.
 - **Follow** keeps the camera on the selected train; dragging the map turns follow off.
+- **Layers** toggles stations, rail lines, train labels, 3D buildings, the selected route highlight and
+  the optional OpenRailwayMap overlay.
+
+## Rail composition (iRail)
+
+Real unit lengths come from the iRail composition API
+(`/v1/composition?format=json&id=<id>&date=<ddmmyy>`). A train is mapped from its label
+(`IC 3033` → `IC3033`; a `BE.NMBS.` prefix is stripped). Requests are:
+
+- **rate-limited** by the same token bucket as the timetable feed (`IRAIL_MAX_RPS`), so the
+  process never exceeds the configured rate in total, with `429 Retry-After` backoff;
+- **viewport-prioritised**: the browser reports its bounds once per second and only trains visible at
+  `COMPOSITION_FETCH_MIN_ZOOM` (12) are queued;
+- **cached** per `(train id, service date)` with separate TTLs before departure, while running, and for
+  negative results; in-flight requests are deduped;
+- **optional in the background** (`COMPOSITION_BACKGROUND=false` by default) and can be killed with
+  `COMPOSITION_ENABLED=false`.
+
+When no real composition is known, the app draws a placeholder from `config/composition-defaults.json`
+(marked “estimated” in the detail panel). Run `npm run composition-stats` after the server has cached
+some responses to replace those guesses with medians per category. Set `IRAIL_USER_AGENT` to a real
+contact for a deployment. Multi-segment compositions are parsed; the first segment is drawn and the
+count is reported.
 
 ## Rail geometry
 
-Every segment is resolved in this order and the level is logged:
+Every station pair is resolved in this order and the level is logged:
 
-1. **`shapes.txt`** — the trip's shape, cut between the two stops with `shape_dist_traveled`
-   (or nearest shape point when the feed has no distances).
-2. **OSM rail graph** — shortest path between the two stations snapped to `data/rail-graph.json`.
-3. **Straight line** — flagged `approximate`; the UI says so in the train detail panel.
+1. **OSM rail graph** — shortest path between the two stations snapped to `data/rail-graph.json`.
+2. **Straight line** — flagged `approximate`; the UI says so in the train detail panel.
 
-At startup the server logs how many shapes the feed has, whether the graph exists (and warns
-loudly when it is missing or looks like the tiny demo fixture), and the preference order. Each new
-segment logs its level, point count, length and running totals:
+Routed pairs are stored in `data/cache/geometry.bin` (saved every 5 minutes and on shutdown) and
+the file only grows, because iRail station ids do not change. The feed routes every segment of a new
+trip before publishing it, so Dijkstra does not run on the 1 Hz tick.
+
+At startup the server logs whether the graph exists (and warns loudly when it is missing or looks
+like the tiny demo fixture) and how many cached segments it loaded. Each new segment logs its level,
+point count, length and running totals:
 
 ```
-geometry: 0 shape(s) from shapes.txt, 0/... trips have shape_id
 geometry: rail graph found (17.7 MB) at .../data/rail-graph.json; loading lazily
-geometry osm BRU → ANT: 983 pts, 47.5 km; totals shape=0 osm=1 straight=0
+geometry osm BE.NMBS.008814001 → BE.NMBS.008821006: 983 pts, 47.5 km; totals osm=1 straight=0
 ```
 
-When a stop does not snap, the log shows the stop id, name and distance to the nearest rail node.
-When two snapped stops are in different graph components, it logs both component sizes. Force a
-level for debugging or deterministic screenshots with `GEOMETRY_MODE=shape|osm|straight`
+When a station does not snap, the log shows its id, name and distance to the nearest rail node.
+When two snapped stations are in different graph components, it logs both component sizes. Force
+straight lines for debugging or deterministic screenshots with `GEOMETRY_MODE=straight`
 (default `auto`).
 
 ### Build a real Belgium graph
@@ -134,8 +220,11 @@ curl --data-urlencode "data@data/overpass-rail.ql" \
 
 npx tsx scripts/build-rail-graph.ts \
   --in data/rail-belgium.json --out data/rail-graph.json \
-  --lines-out data/rail-lines.geojson --gtfs data/static.gtfs.zip
+  --lines-out data/rail-lines.geojson
 ```
+
+Stations are pre-snapped from `--stations <file>` (an iRail fixture or `data/irail-stations.json`),
+else from the server's saved station list, else from one `/v1/stations` request.
 
 Alternatively convert a Geofabrik PBF first; the converter needs `python -m pip install osmium`:
 
@@ -143,28 +232,30 @@ Alternatively convert a Geofabrik PBF first; the converter needs `python -m pip 
 python scripts/osm-pbf-to-rail-json.py data/belgium-latest.osm.pbf data/rail-belgium.json
 ```
 
-The build prints way/node/edge counts and the snapped-station ratio, warns below 50%, and deletes
-the stale `data/rail-routes.json` cache. For Belgium the result is roughly 324k nodes, 328k edges
-and 2767/2819 stations snapped within 300 m. Route paths are cached per stop pair in
-`data/rail-routes.json`. Only routable `railway=*` lines are routed over; yards, sidings, spurs and
-abandoned lines are excluded from the graph (but kept in `rail-lines.geojson` for drawing).
+The build prints way/node/edge counts and the snapped-station ratio, warns below 50% (stations
+abroad in the iRail list never snap), and deletes the stale `data/cache/geometry.bin`, since routes
+are only valid for the graph they were computed on. Only routable `railway=*` lines are routed over;
+yards, sidings, spurs and abandoned lines are excluded from the graph (but kept in
+`rail-lines.geojson` for drawing). After a new graph, `npm run build:geometry` re-routes every
+station pair of the trips in `data/irail-trips.json` ahead of time.
 
 ### Diagnose one corridor
 
 ```bash
-npx tsx scripts/geometry-debug.ts BRU ANT --gtfs fixtures/gtfs.zip --geojson data/bru-ant.geojson
+npx tsx scripts/geometry-debug.ts BE.NMBS.008814001 BE.NMBS.008821006 --geojson data/bru-ant.geojson
 ```
 
-(`npm run geometry:debug -- ...` also exists, but npm on Windows can drop the `--gtfs` flag.)
+(`npm run geometry:debug -- ...` also exists, but npm on Windows can drop `--` flags.) Add
+`--stations fixtures/irail.json` to work offline against the fixture stations.
 
 It prints the geometry level, point count, length, approximate flag, graph size, snap distance and
-connected component for both stops, and optionally exports the polyline as GeoJSON.
+connected component for both stations, and optionally exports the polyline as GeoJSON.
 
 ### Before/after: Brussels–Antwerp
 
 With `GEOMETRY_MODE=straight` the train sits off the tracks and the trail is a chord; with the real
-graph (`GEOMETRY_MODE=osm`) it follows the line through Mechelen. The fixture feed's `IC3033` at
-`DEMO_TIME=08:25` makes both shots reproducible.
+graph (`GEOMETRY_MODE=auto`) it follows the line through Mechelen. The offline fixture's `IC 3033`
+at `DEMO_TIME=08:25` makes both shots reproducible.
 
 ![Straight-line fallback](docs/screenshots/geometry-before.jpg)
 ![OSM rail path](docs/screenshots/geometry-after.jpg)
@@ -190,35 +281,35 @@ the app only serves a ready tileset.
 - **Merge**: `python scripts/merge-buildings.py --inputs <flanders> <wallonia> <brussels> <overture>
   --out data/buildings-merged.geojson --report data/buildings-qa.txt`
   then `python scripts/qa-buildings.py --in data/buildings-merged.geojson`.
-- Convert to PMTiles for production: `tippecanoe -o data/buildings.pmtiles --minimum-zoom=12
-  --maximum-zoom=15 data/buildings-merged.geojson` (install tippecanoe via your package manager).
-  Set `BUILDING_TILES_URL=/api/buildings` to serve it.
+- Convert to PMTiles for production: `npm run build:pmtiles` turns `data/buildings.geojson`
+  (z13–15) and `data/rail-lines.geojson` (z5–14) into `data/*.pmtiles` in Node, no tippecanoe
+  needed. The defaults `BUILDING_TILES_URL=/api/buildings.pmtiles` and
+  `RAIL_LINES_URL=/api/rail-lines.pmtiles` serve them with HTTP range requests.
 
 Attribution for each source is added through the MapLibre source's `attribution` field.
 
 Copy `.env.example` to `.env`; every variable is documented there. The important groups:
 
-- **SNCB access** — `SNCB_GTFS_STATIC_URL`, `SNCB_GTFS_RT_TRIP_UPDATES_URL`, `SNCB_API_KEY`.
-  The key is sent only as the `Ocp-Apim-Subscription-Key` header from the server. `GTFS_STATIC_PATH`
-  takes precedence over the download URL.
-- **Modes** — with no real-time URL the server runs `schedule-only`; `MOCK_REALTIME=true` generates
-  deterministic mock delays and cancellations so the app is fully demoable without a key.
+- **iRail** — `IRAIL_MAX_RPS` (default 2, max 3), `IRAIL_USER_AGENT` (required by iRail: app,
+  website and contact), `IRAIL_BASE_URL` (also what the mocked composition test points at) and
+  `IRAIL_FIXTURE` for offline mode.
 - **Clock** — `DEMO_TIME` is dev-only; leave it empty in production.
-- **Map / engine / geometry** — style URL, Terrarium template, exaggeration, speed cap, snap
-  distance, pre-departure window, and `GEOMETRY_MODE` (`auto`/`shape`/`osm`/`straight`).
+- **Map / engine / geometry** — map style files, terrain, pitch/2D mode, `MAP_BOUNDS`,
+  `OUTSIDE_MODE`, speed cap, snap distance, pre-departure window, and `GEOMETRY_MODE`
+  (`auto`/`straight`).
+- **Train rendering** — `CAR_LOD_MIN_PX`, `CAR_WIDTH_M`, `CAR_HEIGHT_M`, `MAX_CAR_TRAINS`,
+  `DEFAULT_UNIT_LENGTH_M`.
+- **iRail compositions** — `COMPOSITION_ENABLED`, `COMPOSITION_BACKGROUND`,
+  `COMPOSITION_FETCH_MIN_ZOOM` and the three cache TTLs.
 
-### Known unknowns
+### Known limits
 
-The SNCB download URLs and GTFS-RT field layout are **not published as stable contracts in this
-repo**. They are configuration, not assumptions:
-
-- If the real endpoints differ, change the two URL variables; no code changes are needed.
-- The GTFS-RT decoder reads standard `tripUpdate.trip.tripId` and `stopTimeUpdate` fields
-  (protobuf camelCase). A feed with only `vehiclePositions`, or with a non-standard delay field,
-  would need an adapter in `server/src/realtime/`.
-- `SNCB_DATASET_DATE` can pin the attribution date; otherwise it comes from the feed (`feed_info`
-  or the zip name/version).
-- No API key is exposed to the browser: the web bundle only calls same-origin `/api` and `/ws`.
+- iRail has no bulk timetable, so after a cold start (no `data/irail-*.json`) the map fills up over
+  the first liveboard cycle: roughly the number of Belgian stations divided by the request rate.
+- Vehicle ids are `BE.NMBS.<type><number>`; the service date of a train found on a liveboard shortly
+  after midnight is guessed as the previous day and corrected by the vehicle response.
+- Buses and other replacement services on liveboards are ignored.
+- The browser only calls same-origin `/api` and `/ws`; it never talks to iRail directly.
 
 ## Production
 
@@ -226,23 +317,23 @@ The server serves `web/dist` itself when it exists, so one process and one port 
 
 ```bash
 npm run build
-PORT=3001 GTFS_STATIC_PATH=/data/gtfs.zip MOCK_REALTIME=true node server/dist/index.js
+PORT=3001 IRAIL_USER_AGENT="myapp/1.0 (https://example.org; me@example.org)" node server/dist/index.js
 ```
 
-Docker:
+Docker (offline demo):
 
 ```bash
 docker build -t belgian-train-map .
 docker run --rm -p 3001:3001 \
-  -e GTFS_STATIC_PATH=fixtures/gtfs.zip \
-  -e MOCK_REALTIME=true \
+  -e IRAIL_FIXTURE=fixtures/irail.json \
   -e DEMO_TIME=08:15 \
   belgian-train-map
 # http://localhost:3001
 ```
 
-With real data, mount or bake in the feed and set the SNCB variables. `data/` must be writable for
-the route cache. The image has a health check on `/api/health`.
+For live data drop `IRAIL_FIXTURE`/`DEMO_TIME` and set `IRAIL_USER_AGENT`. Mount `data/` as a
+writable volume so the geometry cache and saved iRail state survive restarts (and add the rail graph
+there). The image has a health check on `/api/health`.
 
 Caching: stations 1 h, geometry 24 h, config 60 s, health `no-store`. Security headers are minimal
 (`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
@@ -252,33 +343,42 @@ map pulls tiles from `tiles.openfreemap.org` and `s3.amazonaws.com`.
 
 This is a single-process, in-memory design chosen for a public map with a few hundred trains.
 
-- State is one GTFS feed plus derived train views; a full Belgian feed is a few tens of MB in memory.
+- State is today's and yesterday's trips from iRail plus derived train views: a few thousand trips,
+  a few MB in memory.
 - WebSocket work is one diff per second, only when something changed, and only to connected clients.
   Per-client backpressure is bounded (a client that stops reading is skipped, then terminated after
   a missed heartbeat), which keeps one slow consumer from growing server memory.
-- Geometry is computed lazily and cached per stop pair; cold routing of many pairs is CPU work, so
-  pre-building `data/rail-graph.json` and warming it at deploy time is recommended.
-- Measured locally with the fixture feed: 50 clients connect in ~0.25 s, snapshot p95 ~220 ms,
+- Geometry: routed station pairs persist in `data/cache/geometry.bin`; new pairs are routed when a
+  trip is first seen, before it is published, never on the tick or request path.
+- Measured locally with the offline fixture: 50 clients connect in ~0.25 s, snapshot p95 ~220 ms,
   ~0.5 KiB per client for the initial snapshot. Re-run `npm run load-test -- 200 10` against your
   deployment for a realistic number; the result depends on feed size and machine.
-- The browser bundle is ~2 MB (~550 KiB gzip), dominated by MapLibre + deck.gl.
-- No horizontal scaling: two server instances would each poll the feed and keep their own store.
-  Use one instance or add shared state before scaling out.
+- The browser bundle is split into MapLibre (initial, with its worker) and deck.gl (lazy). Sizes and
+  budgets are in `docs/PERFORMANCE.md`.
+- No horizontal scaling: two server instances would each poll iRail (and share the per-IP limit if
+  on one host). Use one instance or add shared state before scaling out.
 
 ## Tests
 
-- Unit: GTFS times over 24 h and 2026 DST dates, calendar exceptions, delay propagation
-  (`SKIPPED`, `CANCELED`, `NO_DATA`, time-vs-delay, sanity), interpolation/bearing/speed cap,
-  midnight/dwell, OSM parsing, graph snapping/shortest path/fallback order.
-- Integration: real Fastify server with the fixture feed — REST, WebSocket snapshot and diff.
-- E2E: Playwright desktop and mobile — map/style load, live list, search, detail panel, follow,
-  projection toggle, mobile sheet/attribution layout.
+- Unit: service-day times over 24 h and 2026 DST dates, iRail parsing (liveboards, vehicles,
+  buses, cancellations, service dates), the client (User-Agent, 429 backoff, rate clamp), the feed
+  scheduler (discovery, one request per step, persistence), predictions from reported delays,
+  interpolation/bearing/speed cap, midnight/dwell, OSM parsing, graph snapping/shortest path/fallback,
+  the persistent geometry cache, LOD cross-fades, per-car placement, palette contrast.
+- Integration: real Fastify server on the offline iRail fixture — REST, WebSocket snapshot/diff,
+  per-trip geometry, stations with importance, train detail, and a mocked iRail composition server
+  (parsing, id mapping, token bucket/429, cache TTL, kill switch).
+- E2E: Playwright desktop and mobile — map/style load, live count, filters, detail/follow,
+  3D/2D and dark-mode toggles, Benelux bounds/min zoom, mobile sheet layout, and LOD screenshots at
+  zoom 7.5/11/16 in `docs/screenshots/`.
 
 `npm run check` does not launch a browser; `npm run test:e2e` does.
 
 ## Data attribution
 
-The real-time feed is published under CC-BY-4.0. The UI footer shows
-`Source: SNCB/NMBS - Open Data - <dataset date>` plus a statement that positions and speeds are
-estimated. Map data: OpenFreeMap / OpenMapTiles / OpenStreetMap, shown by MapLibre's attribution
-control. Keep both visible if you fork this project.
+All train data comes from the iRail API (operated by the Belgian open-data community, based on
+SNCB/NMBS data). The UI footer shows `Source: iRail API · SNCB/NMBS` plus a statement that
+positions and speeds are estimated. Map data: OpenFreeMap / OpenMapTiles / OpenStreetMap, shown by
+MapLibre's attribution control; Benelux outlines come from Natural Earth (public domain). Check the
+current terms on [docs.irail.be](https://docs.irail.be) before publishing, stay within the request
+limit, and keep all attribution visible if you fork this project.
