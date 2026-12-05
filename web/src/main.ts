@@ -80,7 +80,7 @@ app.innerHTML = `
         <label><input type="checkbox" data-layer="labels" checked /> Train labels</label>
         <label><input type="checkbox" data-layer="buildings" checked /> 3D buildings</label>
         <label><input type="checkbox" data-layer="trails" /> Highlight route</label>
-        <label><input type="checkbox" data-layer="orm" checked /> OpenRailwayMap</label>
+        <label><input type="checkbox" data-layer="orm" /> OpenRailwayMap</label>
         <label><input type="checkbox" data-layer="basemap-labels" checked /> Street &amp; place names</label>
       </div>
     </div>
@@ -177,7 +177,7 @@ let followId: string | null = null;
 let knownCategories = '';
 let lastListHtml = '';
 let buildingsEnabled = true;
-let ormEnabled = true;
+let ormEnabled = false;
 let basemapLabels = true;
 let viewportTimer: number | null = null;
 let decoder = new TrainDecoder();
