@@ -266,10 +266,13 @@ Non-obvious choices made while building this app, and why.
   The choice is stored in `localStorage`; without a stored choice it follows `prefers-color-scheme`.
 - **Rails and buildings are owned by the app.** Liberty's rail layers are hidden by id. Custom rail
   data only appears when `data/rail-lines.geojson` exists; stations come from the GTFS parent stations.
-- **Three LODs cross-fade rather than pop.** Dot → numbered pill → true-scale cars. The dot/pill fade
-  is zoom-based (9.0–9.5); the pill/cars fade is projected-length-based (last 8 px before
-  `CAR_LOD_MIN_PX`). `lodFor` returns all three opacities, so the renderer never switches a layer
-  abruptly.
+- **Three LODs, exactly one visible.** Dot → numbered pill → true-scale cars. Dot/pill switches at
+  zoom 9.25; pill/cars when the projected train length reaches `CAR_LOD_MIN_PX`. They used to
+  cross-fade, but that drew a dot and a pill (or a pill and cars) for the same train at once.
+- **Dots are a MapLibre circle layer, not deck.** deck's ScatterplotLayer drew only ~5 of ~170 dots
+  in Helium (Chromium 148, older ANGLE), with the rest pinned to the screen; Zen showed the same.
+  The `train-dots` GeoJSON source refreshes at 4 Hz, and `maxzoom: DOT_MAX_ZOOM` hides dots on the
+  same frame the deck pills appear.
 - **Car placement is per unit, not per train.** Every car is centred behind the head using real unit
   lengths minus a 0.4 m gap, so cars follow the curved trip polyline instead of the current segment
   only. Rear cars clamp to the trip start rather than extrapolating backwards. A cap

@@ -1,10 +1,11 @@
-import { PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { PathLayer, TextLayer } from '@deck.gl/layers';
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import { CubeGeometry } from '@luma.gl/engine';
-import type { Map as MapLibreMap } from 'maplibre-gl';
+import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent } from 'maplibre-gl';
 import {
+  DOT_MAX_ZOOM,
   carPlacements,
   headDistanceAt,
   lodFor,
@@ -82,10 +83,13 @@ export interface LiveOptions {
   onViewport?: (bounds: [number, number, number, number], zoom: number, pitch: number) => void;
 }
 
-function delayRgb(delaySec: number): Rgba {
-  if (delaySec >= 300) return [230, 76, 60, 255];
-  return [232, 162, 28, 255];
+function delayCss(delaySec: number): string {
+  return delaySec >= 300 ? 'rgb(230,76,60)' : 'rgb(232,162,28)';
 }
+
+const DOT_SOURCE = 'train-dots';
+/** Dots refresh at 4 Hz: at country zoom a train moves well under a pixel in 250 ms. */
+const DOT_REFRESH_MS = 250;
 
 function polylineSlice(trip: TripGeometry, startM: number, endM: number): Array<[number, number]> {
   const from = Math.max(0, Math.min(startM, trip.lengthM));
@@ -132,6 +136,8 @@ export class LiveTrains {
   private levels = { l0: 0, l1: 0, l2: 0 };
   private carCount = 0;
   private pickedTrainThisPointer = false;
+  private dotsPushedAt = 0;
+  private dotsSelectedId: string | null = null;
 
   constructor(
     private readonly map: MapLibreMap,
@@ -148,10 +154,29 @@ export class LiveTrains {
       onClick: (info: PickingInfo) => {
         const object = info.object as { trainId?: string; id?: string; train?: FrameTrain } | undefined;
         const id = object?.trainId ?? object?.train?.id ?? (object?.id && this.trains.has(object.id) ? object.id : null) ?? null;
+        // A deck miss must not undo a dot (MapLibre layer) pick from the same click.
+        if (!id && this.pickedTrainThisPointer) return;
         this.pick(id);
       },
     });
     this.map.addControl(this.overlay);
+    // Dots are a MapLibre circle layer, not a deck ScatterplotLayer: on some browsers
+    // (Helium/Chromium 148 ANGLE, Zen) deck's point shader drew most dots nowhere and
+    // pinned the rest to screen pixels.
+    this.addDotLayers();
+    this.map.on('style.load', this.addDotLayers);
+    this.map.on('click', 'trains-dot', (event: MapLayerMouseEvent) => {
+      const id = event.features?.[0]?.properties?.id as string | undefined;
+      if (id) this.pick(id);
+    });
+    this.map.on('mousemove', 'trains-dot', (event: MapLayerMouseEvent) => {
+      this.map.getCanvas().style.cursor = 'pointer';
+      this.options.onTrainHover?.((event.features?.[0]?.properties?.id as string | undefined) ?? null);
+    });
+    this.map.on('mouseleave', 'trains-dot', () => {
+      this.map.getCanvas().style.cursor = '';
+      this.options.onTrainHover?.(null);
+    });
     // A new pointer cancels the pick guard so an empty click always clears.
     this.map.on('mousedown', this.resetPick);
     this.map.on('touchstart', this.resetPick);
@@ -162,6 +187,60 @@ export class LiveTrains {
   private resetPick = (): void => {
     this.pickedTrainThisPointer = false;
   };
+
+  /** Re-run on every style load: the dark-mode switch replaces the style and drops added layers. */
+  private addDotLayers = (): void => {
+    if (this.map.getSource(DOT_SOURCE)) return;
+    this.map.addSource(DOT_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    // MapLibre strokes outside circle-radius, deck stroked inside, so radii are minus the stroke.
+    // maxzoom hides dots on the exact frame pills take over (lodFor uses the same threshold).
+    this.map.addLayer({
+      id: 'train-delay-ring',
+      type: 'circle',
+      source: DOT_SOURCE,
+      maxzoom: DOT_MAX_ZOOM,
+      filter: ['has', 'delay'],
+      paint: { 'circle-radius': 4.5, 'circle-opacity': 0, 'circle-stroke-width': 1.5, 'circle-stroke-color': ['get', 'delay'] },
+    });
+    this.map.addLayer({
+      id: 'trains-dot',
+      type: 'circle',
+      source: DOT_SOURCE,
+      maxzoom: DOT_MAX_ZOOM,
+      paint: {
+        'circle-color': ['get', 'color'],
+        'circle-radius': ['-', ['get', 'radius'], ['case', ['get', 'selected'], 2.5, 1.5]],
+        'circle-stroke-width': ['case', ['get', 'selected'], 2.5, 1.5],
+        'circle-stroke-color': ['case', ['get', 'selected'], '#ffffff', 'rgba(32,36,42,0.86)'],
+      },
+    });
+    this.dotsPushedAt = 0;
+  };
+
+  private pushDots(frames: FrameTrain[]): void {
+    const source = this.map.getSource(DOT_SOURCE) as GeoJSONSource | undefined;
+    if (!source) return;
+    // Station and rail layers are (re)added after ours; keep trains above them.
+    const order = this.map.getLayersOrder();
+    if (order[order.length - 1] !== 'trains-dot') {
+      this.map.moveLayer('train-delay-ring');
+      this.map.moveLayer('trains-dot');
+    }
+    source.setData({
+      type: 'FeatureCollection',
+      features: frames.map((frame) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: frame.id,
+          color: `rgb(${frame.rgb[0]},${frame.rgb[1]},${frame.rgb[2]})`,
+          radius: Math.max(5, Math.min(9, frame.lengthM / 18)),
+          selected: frame.id === this.selectedId,
+          ...(frame.delayed ? { delay: delayCss(frame.train.delaySec) } : {}),
+        },
+        geometry: { type: 'Point' as const, coordinates: [frame.position[0], frame.position[1]] },
+      })),
+    });
+  }
 
   setSnapshot(snapshot: TrainSnapshot): void {
     this.mode = snapshot.mode;
@@ -394,11 +473,13 @@ export class LiveTrains {
 
     const bounds = this.map.getBounds();
     const frames: FrameTrain[] = [];
+    const allFrames: FrameTrain[] = [];
     let carTrains = 0;
     for (const train of this.visibleTrains()) {
       if (train.cancelled) continue;
       const frame = this.frameTrain(train, now);
       if (!frame) continue;
+      allFrames.push(frame);
       const inside =
         frame.train.id === this.selectedId ||
         (frame.position[0] >= bounds.getWest() &&
@@ -410,6 +491,13 @@ export class LiveTrains {
     }
 
     const dots = frames.filter((frame) => frame.dotOpacity > 0.02);
+    // Every train, not only on-screen dots: the layer's maxzoom gates visibility, so zooming
+    // or panning out never shows a gap while waiting for the next refresh.
+    if (stamp - this.dotsPushedAt >= DOT_REFRESH_MS || this.dotsSelectedId !== this.selectedId) {
+      this.dotsPushedAt = stamp;
+      this.dotsSelectedId = this.selectedId;
+      this.pushDots(allFrames);
+    }
     const pills = this.labelsVisible ? frames.filter((frame) => frame.pillOpacity > 0.02) : [];
     const carData: CarDatum[] = [];
     const carLabels: CarDatum[] = [];
@@ -473,38 +561,6 @@ export class LiveTrains {
         rounded: true,
         opacity: 0.8,
         parameters: { depthCompare: 'always' },
-      }),
-      new ScatterplotLayer<FrameTrain>({
-        id: 'train-delay-ring',
-        data: dots.filter((frame) => frame.delayed),
-        getPosition: (frame) => frame.position,
-        getRadius: 6,
-        radiusUnits: 'pixels',
-        filled: false,
-        stroked: true,
-        getLineColor: (frame) => delayRgb(frame.train.delaySec),
-        getLineWidth: 1.5,
-        lineWidthUnits: 'pixels',
-      }),
-      new ScatterplotLayer<FrameTrain>({
-        id: 'trains-dot',
-        data: dots,
-        getPosition: (frame) => frame.position,
-        getFillColor: (frame) => [frame.rgb[0], frame.rgb[1], frame.rgb[2], Math.round(255 * frame.dotOpacity)],
-        getRadius: (frame) => Math.max(5, Math.min(9, frame.lengthM / 18)),
-        radiusUnits: 'pixels',
-        stroked: true,
-        getLineColor: (frame) => (frame.id === this.selectedId ? [255, 255, 255, 255] : [32, 36, 42, 220]),
-        getLineWidth: (frame) => (frame.id === this.selectedId ? 2.5 : 1.5),
-        lineWidthUnits: 'pixels',
-        pickable: true,
-        onClick: (info: PickingInfo) => {
-          this.pick((info.object as FrameTrain | undefined)?.id ?? null);
-          return true;
-        },
-        onHover: (info: PickingInfo) => {
-          this.options.onTrainHover?.((info.object as FrameTrain | undefined)?.id ?? null);
-        },
       }),
       new SimpleMeshLayer<CarDatum>({
         id: 'train-cars',

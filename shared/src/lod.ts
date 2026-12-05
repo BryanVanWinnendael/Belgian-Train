@@ -1,6 +1,6 @@
 /**
- * Level of detail for one train marker. The three opacities always sum to ~1 so
- * crossing a threshold cross-fades instead of popping.
+ * Level of detail for one train marker. Exactly one representation is visible at a time:
+ * a cross-fade showed a dot and a pill (or a pill and cars) for the same train at once.
  */
 export interface LodState {
   level: 'L0' | 'L1' | 'L2';
@@ -9,8 +9,8 @@ export interface LodState {
   carsOpacity: number;
 }
 
-const DOT_FADE_START = 9.0;
-const DOT_FADE_END = 9.5;
+/** Dots below this zoom, pills (or cars) from it. The web dot layer uses it as its maxzoom. */
+export const DOT_MAX_ZOOM = 9.25;
 
 export function metersPerPixel(lat: number, zoom: number): number {
   return (78271.5 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
@@ -20,17 +20,14 @@ export function trainLengthPx(lengthM: number, lat: number, zoom: number): numbe
   return lengthM / metersPerPixel(lat, zoom);
 }
 
-const clamp = (value: number, min = 0, max = 1): number => Math.max(min, Math.min(max, value));
-
 export function lodFor(lengthM: number, lat: number, zoom: number, carLodMinPx = 28): LodState {
-  const dot = 1 - clamp((zoom - DOT_FADE_START) / (DOT_FADE_END - DOT_FADE_START));
-  const pillBase = clamp((zoom - DOT_FADE_START) / (DOT_FADE_END - DOT_FADE_START));
-  const lengthPx = trainLengthPx(lengthM, lat, zoom);
-  // Cross-fade over the last 8 px before the car threshold.
-  const cars = clamp((lengthPx - (carLodMinPx - 8)) / 8);
-  const pill = pillBase * (1 - cars);
-  const level = cars >= 0.5 ? 'L2' : zoom < DOT_FADE_END ? 'L0' : 'L1';
-  return { level, dotOpacity: dot * (1 - cars), pillOpacity: pill, carsOpacity: cars };
+  const level = trainLengthPx(lengthM, lat, zoom) >= carLodMinPx ? 'L2' : zoom < DOT_MAX_ZOOM ? 'L0' : 'L1';
+  return {
+    level,
+    dotOpacity: level === 'L0' ? 1 : 0,
+    pillOpacity: level === 'L1' ? 1 : 0,
+    carsOpacity: level === 'L2' ? 1 : 0,
+  };
 }
 
 /** Readable text angle in [-90, 90]: never upside down. */

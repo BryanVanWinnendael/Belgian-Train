@@ -128,10 +128,16 @@ body {
   gap: 10px;
   width: 302px;
   max-height: min(68vh, 640px);
+  overflow: hidden;
   padding: 12px;
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--shadow);
+}
+
+/* Only the train list stretches; everything else keeps its height. */
+.filter-panel > :not(.train-list) {
+  flex-shrink: 0;
 }
 
 .search input {
@@ -150,10 +156,13 @@ body {
   border-color: var(--accent);
 }
 
+/* iRail has ~40 line categories (S1, S10, …): two columns, scrolling, so the train list stays visible. */
 .filter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 6px;
+  max-height: 136px;
+  overflow-y: auto;
 }
 
 .filter-row {

@@ -29,22 +29,19 @@ describe('level of detail', () => {
     expect(trainLengthPx(LENGTH, LAT, 16)).toBeGreaterThan(28);
   });
 
-  it('cross-fades and never sums above one', () => {
-    for (let zoom = 6; zoom <= 17; zoom += 0.25) {
+  it('shows exactly one representation at every zoom', () => {
+    for (let zoom = 6; zoom <= 17; zoom += 0.05) {
       const state = lodFor(LENGTH, LAT, zoom);
-      expect(state.dotOpacity + state.pillOpacity).toBeLessThanOrEqual(1.0001);
-      expect(state.dotOpacity).toBeGreaterThanOrEqual(0);
-      expect(state.pillOpacity).toBeGreaterThanOrEqual(0);
+      const visible = [state.dotOpacity, state.pillOpacity, state.carsOpacity];
+      expect(visible.filter((opacity) => opacity > 0)).toEqual([1]);
     }
   });
 
-  it('cross-fades around the car threshold instead of popping', () => {
+  it('switches from pill to cars at the projected-length threshold', () => {
     const threshold = 28;
     const zoomForThreshold = Math.log2((threshold * 78271.5 * Math.cos((LAT * Math.PI) / 180)) / LENGTH);
-    const low = lodFor(LENGTH, LAT, zoomForThreshold - 0.6);
-    const high = lodFor(LENGTH, LAT, zoomForThreshold + 0.6);
-    expect(high.carsOpacity).toBeGreaterThan(low.carsOpacity);
-    expect(high.pillOpacity).toBeLessThan(low.pillOpacity);
+    expect(lodFor(LENGTH, LAT, zoomForThreshold - 0.01).level).toBe('L1');
+    expect(lodFor(LENGTH, LAT, zoomForThreshold + 0.01).level).toBe('L2');
   });
 
   it('accounts for latitude in the metres-per-pixel scale', () => {
