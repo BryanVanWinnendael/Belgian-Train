@@ -376,7 +376,7 @@ services:
   belgiantrain:
     image: ghcr.io/bryanvanwinnendael/belgian-train:latest
     restart: unless-stopped
-    ports: ['3001:3001']
+    ports: ['127.0.0.1:3001:3001'] # only nginx reaches it
     env_file: .env # at least IRAIL_USER_AGENT with your own contact details
     volumes: ['./data:/app/data']
 ```
@@ -388,6 +388,18 @@ docker compose pull && docker compose up -d
 Packages start private on GHCR. Either make it public (GitHub → Packages → belgian-train →
 Package settings → Change visibility) or `docker login ghcr.io` on the server with a personal
 access token that has `read:packages`.
+
+**nginx + Cloudflare.** `deploy/nginx/belgiantrain.conf` proxies `belgiantrain.bryanvanw.me` to the
+container, including the `/ws` WebSocket upgrade. In Cloudflare, add a proxied `A` record for
+`belgiantrain` pointing at the server, set SSL/TLS to **Full (strict)**, and create an Origin
+Certificate (SSL/TLS → Origin Server). Save it as
+`/etc/ssl/cloudflare/belgiantrain.bryanvanw.me.{pem,key}` on the server, then:
+
+```bash
+sudo cp deploy/nginx/belgiantrain.conf /etc/nginx/sites-available/
+sudo ln -s /etc/nginx/sites-available/belgiantrain.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 Caching: stations 1 h, geometry 24 h, config 60 s, health `no-store`. Security headers are minimal
 (`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
