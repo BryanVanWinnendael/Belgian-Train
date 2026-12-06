@@ -77,7 +77,9 @@ history before `bb898b6`).
 - **CI publishes a code-only image to GHCR.** The `docker` job runs after `check` on pushes to `main`
   (`latest`, `sha-<short>`) and `v*` tags (semver), logging in with `GITHUB_TOKEN`. Generated data
   (`rail-graph.json`, PMTiles, geometry cache) is too large and machine-built to bake in, so it lives
-  in a mounted `data/` volume; `config/` ships in the image. amd64 only until an ARM host needs it.
+  in a mounted `data/` volume; `config/` ships in the image. Multi-arch (amd64 + arm64): the build stage
+  runs on `$BUILDPLATFORM` because the shipped dependencies are pure JS, so only the tiny runtime
+  stage runs under QEMU.
 
 ## Rail geometry
 

@@ -1,5 +1,7 @@
 # Build the workspace, then keep only production dependencies at runtime.
-FROM node:22-alpine AS build
+# The build runs natively on the CI host for every target platform: the shipped production
+# dependencies are pure JS, so its output works on amd64 and arm64 alike.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY shared/package.json ./shared/

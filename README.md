@@ -358,7 +358,7 @@ there). The image has a health check on `/api/health`.
 ### Deploy from GHCR
 
 CI pushes `ghcr.io/bryanvanwinnendael/belgian-train` after the checks pass: `latest` and
-`sha-<short>` from `main`, and `1.2.3` / `1.2` from `v1.2.3` tags. The image holds the code only;
+`sha-<short>` from `main`, and `1.2.3` / `1.2` from `v1.2.3` tags, for amd64 and arm64. The image holds the code only;
 the generated data stays on the server. Copy it once from a machine that ran the `build:data` /
 `rail-graph` scripts:
 
