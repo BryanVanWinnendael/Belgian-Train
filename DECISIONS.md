@@ -10,9 +10,13 @@ history before `bb898b6`).
 - **Monorepo with npm workspaces** (`shared/`, `web/`) plus a Go server in `server/`. The
   offline data scripts import the TypeScript iRail and geometry code in `scripts/lib/`.
 - **The server is Go** (was Node/Fastify until December 2026). Same HTTP and WebSocket API, so the
-  web app did not change; resident memory dropped from ~130 MB to ~40 MB, which matters on a small
+  web app did not change; resident memory dropped from ~130 MB to ~40 MB on the fixture (~60 MB live), which matters on a small
   arm64 host. One global mutex stands in for Node's single thread; HTTP calls to iRail run outside
   it. Go has no event loop, so `perf.eventLoop` p99/max in `/api/health` stay 0.
+- **iRail and geometry logic exists twice**: Go in `server/` for runtime, TypeScript in
+  `scripts/lib/` for the offline data tools (rail graph build, geometry precompute, PMTiles). Both
+  use the same `data/` files (`geometry.bin`, `irail-*.json`), so a format change must
+  land in both. The protocol types and `positionAt` are likewise mirrored from `shared/`.
 - **In-memory typed structures, no database.** A few thousand trips fit in a few MB; one process
   owns the state.
 - **No `any`**: strict TypeScript, `noUncheckedIndexedAccess`, and an ESLint rule enforcing it.
@@ -40,7 +44,7 @@ history before `bb898b6`).
   special cases. A train found on a liveboard shortly after midnight is guessed as the previous
   service date and corrected by the vehicle response.
 - **Predictions come straight from iRail delays**: `pred = sched + delay`, departure never before
-  arrival, cached per trip object (WeakMap). iRail already propagates delays.
+  arrival. iRail already propagates delays.
 - **Persistence in live mode only.** `data/irail-stations.json` and `data/irail-trips.json` let a
   restart show trains at once; fixture mode never writes them, so tests stay hermetic.
 - **The offline fixture speaks the iRail API** (`fixtures/irail.json` + the fixture transport in `server/irail.go`).
@@ -81,9 +85,15 @@ history before `bb898b6`).
 - **CI publishes a code-only image to GHCR.** The `docker` job runs after `check` on pushes to `main`
   (`latest`, `sha-<short>`) and `v*` tags (semver), logging in with `GITHUB_TOKEN`. Generated data
   (`rail-graph.json`, PMTiles, geometry cache) is too large and machine-built to bake in, so it lives
-  in a mounted `data/` volume; `config/` ships in the image. Multi-arch (amd64 + arm64): the build stage
-  runs on `$BUILDPLATFORM` because the shipped dependencies are pure JS, so only the tiny runtime
-  stage runs under QEMU.
+  in a mounted `data/` volume; `config/` ships in the image. Multi-arch (amd64 + arm64): both build
+  stages run on `$BUILDPLATFORM` (Node builds the web bundle, Go cross-compiles a static
+  `CGO_ENABLED=0` binary), so only the tiny Alpine runtime stage runs under QEMU.
+- **Memory is tuned for an idle public map.** Live data is ~30 MB; Go's default `GOGC=100` let the
+  heap grow to ~60 MB between collections. The server sets `GOGC=25` unless the env sets it (GC runs
+  take well under 1 ms). The rail graph is loaded lazily, freed after 10 minutes without a routing
+  request and reloaded on demand, since almost every segment comes from `geometry.bin`. With no
+  WebSocket clients the 1 s diff tick and the composition background fill are skipped; the iRail
+  feed keeps running so the first visitor sees current trains instead of a cold start.
 
 ## Rail geometry
 
@@ -172,7 +182,8 @@ history before `bb898b6`).
 - **Positions animate locally.** The server sends segment timing (`depMs`/`arrMs`, `s0Meters`/
   `s1Meters`, `tripId`) and the browser runs the shared `positionAt` with a clock offset from
   `serverNowMs`. No per-frame position messages and no drift between server and client.
-  `/api/trips/:id/geometry` is immutable and cached for a day.
+  `/api/trips/:id/geometry` is cached for 5 minutes with an ETag (a diversion changes the stop
+  list); segment geometry `/api/geometry/:from/:to` is cached for a day.
 - **Cars are procedural 3D meshes** (`web/src/trainMesh.ts`): coach, cab car and locomotive, built
   in code with baked vertex shades (windows, roof, underframe) that multiply the line colour. No glTF
   files or loader, so the bundle barely grows; one mesh layer per shape, and a rear cab is

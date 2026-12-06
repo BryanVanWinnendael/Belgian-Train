@@ -67,7 +67,7 @@ fixture trips are visible.
 | `npm run perf` | Playwright perf run on the production build (port 3201), unthrottled + Fast 4G, writes `test-results/perf/`. `PERF_FIXTURE=1` uses the offline iRail fixture. See `docs/PERFORMANCE.md` |
 | `npm run build` | Build shared and the static web bundle |
 | `npm run server` | Run the Go server (`go -C server run .`); it also serves `web/dist` |
-| `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
+| `npx tsx scripts/load-test.ts --clients 50 --seconds 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput (`--url` for another server) |
 | `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json` | Build the OSM rail graph (and `rail-lines.geojson`), snapping iRail stations |
 | `npm run style:build` | Regenerate `web/public/style/belgian.light.json` and `belgian.dark.json` from the committed Liberty base and palettes |
 | `npm run composition-stats` | Summarise cached iRail compositions to fill `config/composition-defaults.json` |
@@ -83,12 +83,14 @@ api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in me
   vehicles, compositions                         └─ warms rail geometry ─────────────────┘
 ```
 
-- `shared/` — pure TypeScript: API types, service-day time maths (including >24:00 and DST),
-  geometry, and the single `positionAt` interpolation used by server tests and the browser animation.
+- `shared/` — pure TypeScript: API types, the WebSocket decoder, service-day time maths (including
+  >24:00 and DST), geometry, and the `positionAt` interpolation the browser animates with. The Go
+  server has its own copy of the types, encoder and `positionAt`; keep them in step.
 - `server/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
   User-Agent, 429 backoff), the feed scheduler that turns liveboards and vehicle journeys into trips,
   the position engine, geometry (OSM graph → straight fallback), compositions, REST and a WebSocket
-  that sends a snapshot on connect and diffs once per second. About 40 MB resident.
+  that sends a snapshot on connect and diffs once per second. About 60 MB resident on live data
+  (numbers in `docs/PERFORMANCE.md`).
 - `scripts/` — offline data tools in TypeScript (rail graph, PMTiles, geometry precompute);
   `scripts/lib/` holds the shared iRail and geometry code they need.
 - `web/` — Vite + MapLibre GL JS 6 + deck.gl 9 (interleaved). The browser only receives state
@@ -192,8 +194,8 @@ that type is used. Requests are:
   `COMPOSITION_FETCH_MIN_ZOOM` (12) are queued;
 - **cached** per `(train id, service date)` with separate TTLs before departure, while running, and for
   negative results; in-flight requests are deduped;
-- **optional in the background** (`COMPOSITION_BACKGROUND=false` by default) and can be killed with
-  `COMPOSITION_ENABLED=false`.
+- **optional in the background** (`COMPOSITION_BACKGROUND=false` by default, and only while someone is
+  connected) and can be killed with `COMPOSITION_ENABLED=false`.
 
 When no real composition is known, the app draws a placeholder from `config/composition-defaults.json`
 (marked “estimated” in the detail panel). Run `npm run composition-stats` after the server has cached
@@ -315,8 +317,7 @@ Attribution for each source is added through the MapLibre source's `attribution`
 Copy `.env.example` to `.env`; every variable is documented there. The important groups:
 
 - **iRail** — `IRAIL_MAX_RPS` (default 2, max 3), `IRAIL_USER_AGENT` (required by iRail: app,
-  website and contact), `IRAIL_BASE_URL` (also what the mocked composition test points at) and
-  `IRAIL_FIXTURE` for offline mode.
+  website and contact), `IRAIL_BASE_URL` and `IRAIL_FIXTURE` for offline mode.
 - **Clock** — `DEMO_TIME` is dev-only; leave it empty in production.
 - **Map / engine / geometry** — map style files, terrain, pitch/2D mode, `MAP_BOUNDS`,
   `OUTSIDE_MODE`, speed cap, snap distance, pre-departure window, and `GEOMETRY_MODE`
@@ -399,7 +400,8 @@ sudo ln -s /etc/nginx/sites-available/belgiantrain.conf /etc/nginx/sites-enabled
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Caching: stations 1 h, geometry 24 h, config 60 s, health `no-store`. Security headers are minimal
+Caching: stations 1 h, segment geometry 24 h, trip geometry 5 min (diversions change it), config
+60 s, health `no-store`, hashed web assets immutable. Security headers are minimal
 (`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
 map pulls tiles from `tiles.openfreemap.org` and `s3.amazonaws.com`, plus `tiles.openrailwaymap.org`
 when a user turns that overlay on. OpenRailwayMap's public tile server is not meant for heavy
@@ -409,15 +411,15 @@ production traffic; check its usage policy, or host your own tiles, before enabl
 
 This is a single-process, in-memory design chosen for a public map with a few hundred trains.
 
-- State is today's and yesterday's trips from iRail plus derived train views: a few thousand trips,
-  a few MB in memory.
+- State is today's and yesterday's trips from iRail plus derived train views: a few thousand trips.
+  Memory is dominated by the rail graph, which is loaded only while new station pairs need routing
+  and dropped after 10 minutes unused. See `DECISIONS.md` → Server.
 - WebSocket work is one diff per second, only when something changed, and only to connected clients.
   Per-client backpressure is bounded (a client that stops reading is skipped, then terminated after
   a missed heartbeat), which keeps one slow consumer from growing server memory.
 - Geometry: routed station pairs persist in `data/cache/geometry.bin`; new pairs are routed when a
   trip is first seen, before it is published, never on the tick or request path.
-- Measured locally with the offline fixture: 50 clients connect in ~0.25 s, snapshot p95 ~220 ms,
-  ~0.5 KiB per client for the initial snapshot. Re-run `npm run load-test -- 200 10` against your
+- Run `npx tsx scripts/load-test.ts --clients 200 --seconds 10 --url ws://<host>/ws` against your
   deployment for a realistic number; the result depends on feed size and machine.
 - The browser bundle is split into MapLibre (initial, with its worker) and deck.gl (lazy). Sizes and
   budgets are in `docs/PERFORMANCE.md`.
@@ -426,14 +428,14 @@ This is a single-process, in-memory design chosen for a public map with a few hu
 
 ## Tests
 
-- Unit: service-day times over 24 h and 2026 DST dates, iRail parsing (liveboards, vehicles,
-  buses, cancellations, service dates), the client (User-Agent, 429 backoff, rate clamp), the feed
-  scheduler (discovery, one request per step, persistence), predictions from reported delays,
-  interpolation/bearing/speed cap, midnight/dwell, OSM parsing, graph snapping/shortest path/fallback,
-  the persistent geometry cache, exclusive LOD thresholds, per-car placement, palette contrast.
-- Integration (`server/server_test.go`): the Go server on the offline iRail fixture — REST,
-  WebSocket snapshot/diff, stations with importance, train detail, unit kinds, routing, the
-  geometry cache format.
+- Go (`server/server_test.go`, `npm run test:go`): the server on the offline iRail fixture — REST,
+  WebSocket snapshot/diff, stations with importance, train detail — plus DST service dates, train id
+  mapping and unit kinds, shortest path, the geometry cache format and idle graph unloading.
+- TypeScript (Vitest): `shared/` (service-day times over 24 h and DST, interpolation/bearing/speed
+  cap, midnight/dwell, exclusive LOD thresholds, per-car placement, WebSocket decoding, palette
+  contrast) and `scripts/` (iRail parsing and feed scheduling, OSM parsing, graph snapping and
+  fallback, the geometry cache, PMTiles, building heights). The `scripts/` tests cover the TS copy in
+  `scripts/lib/` that the data tools use, not the Go server.
 - E2E: Playwright desktop and mobile — map/style load, live count, filters, detail/follow,
   3D/2D and dark-mode toggles, Benelux bounds/min zoom, mobile sheet layout, and LOD screenshots at
   zoom 7.5/11/16 in `docs/screenshots/`.

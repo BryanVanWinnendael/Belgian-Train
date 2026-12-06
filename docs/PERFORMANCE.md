@@ -3,17 +3,17 @@
 Goal: the map loads fast and clicking a train feels instant. Positions are still estimates; nothing
 here changes what is shown, only how quickly it gets there.
 
-> **Measured before the switch to iRail.** The numbers below were taken while the server still read
-> a GTFS feed. Startup is now loading the saved iRail stations/trips plus `data/cache/geometry.bin`.
-> The browser-side numbers and the WS/REST work are unaffected. Re-run `npm run perf` for current
-> server numbers.
+> **Server numbers are historical.** Most of the numbers below were taken on the Node/Fastify server
+> while it still read a GTFS feed; the server is now Go on iRail (see "Server memory" for current
+> numbers). File and function names in the bottleneck list refer to that code. The browser-side
+> numbers and the WS protocol are unaffected. Re-run `npm run perf` for current server numbers.
 
 ## How to measure
 
 | Tool | What it gives |
 | --- | --- |
 | `?perf=1` | On-page panel with boot marks (`config`, `map-created`, `modules`, `style`, `stations`, `first-trains`, `map-ready`), click measures (`click-core`, `click-stops`, `click-geometry`), resource sizes and long tasks. Also exposed as `window.__perf.summary()`. |
-| `/api/health` → `perf` | Startup phases, tick p50/p95/p99, WS snapshot raw/gzip bytes, REST timings per route, event-loop delay p99/max. |
+| `/api/health` → `perf` | Startup phases, tick p50/p95/p99, WS snapshot raw/gzip bytes, REST timings per route. Event-loop delay is always 0 (Go has no event loop); slow ticks still count as long tasks. |
 | `Server-Timing: app;dur=…` | Server time on every HTTP response (DevTools → Network → Timing). |
 | `npm run perf` | Playwright against the production build on port 3201. One run unthrottled, one with Chrome's Fast 4G profile. Each does a cold load, then cold/second/warm train clicks, and records a Chrome trace that includes CPU samples. Writes `test-results/perf/{unthrottled,fast-4g}.json` and `trace-*.json` (open in DevTools → Performance). Soft budget assertions run on the unthrottled run. `PERF_FIXTURE=1` uses the offline fixture feed. |
 | `npm run check:size` | Builds the web app and fails if initial JS is over budget. Prints every chunk. |
@@ -75,6 +75,20 @@ Each one was found in a measurement, fixed, and measured again.
    doubles are rounded (5 decimals for lon/lat, integer metres and degrees).
 5. **Stale click measures.** The perf panel could report the previous click's `click-stops`. That was
    a measurement bug, not a product bug, but it hid the real cold-click cost.
+
+## Server memory
+
+Go server, live iRail data, no visitors (`GODEBUG=gctrace=1`, process private bytes on Windows):
+
+| Setup | Live heap | Process |
+| --- | --- | --- |
+| Node/Fastify (before the Go port) | — | ~130 MB |
+| Go, `GOGC=100`, rail graph kept | ~31 MB | ~83 MB |
+| Go, `GOGC=25`, rail graph kept | ~30 MB (GC goal 37 MB) | ~60 MB |
+
+Unloading the rail graph after 10 idle minutes is not measured yet.
+
+Why each change was made: `DECISIONS.md` → Server → "Memory is tuned for an idle public map".
 
 ## Known one-time cost (not fixed)
 
