@@ -355,6 +355,40 @@ For live data drop `IRAIL_FIXTURE`/`DEMO_TIME` and set `IRAIL_USER_AGENT`. Mount
 writable volume so the geometry cache and saved iRail state survive restarts (and add the rail graph
 there). The image has a health check on `/api/health`.
 
+### Deploy from GHCR
+
+CI pushes `ghcr.io/bryanvanwinnendael/belgian-train` after the checks pass: `latest` and
+`sha-<short>` from `main`, and `1.2.3` / `1.2` from `v1.2.3` tags. The image holds the code only;
+the generated data stays on the server. Copy it once from a machine that ran the `build:data` /
+`rail-graph` scripts:
+
+```bash
+# on the server, next to compose.yml
+mkdir -p data/cache
+scp dev:belgiantrain/data/{rail-graph.json,rail-lines.pmtiles,buildings.pmtiles} data/
+scp dev:belgiantrain/data/cache/geometry.bin data/cache/   # optional: skips re-routing
+sudo chown -R 1000:1000 data                               # the image runs as `node` (uid 1000)
+```
+
+```yaml
+# compose.yml
+services:
+  belgiantrain:
+    image: ghcr.io/bryanvanwinnendael/belgian-train:latest
+    restart: unless-stopped
+    ports: ['3001:3001']
+    env_file: .env # at least IRAIL_USER_AGENT with your own contact details
+    volumes: ['./data:/app/data']
+```
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Packages start private on GHCR. Either make it public (GitHub → Packages → belgian-train →
+Package settings → Change visibility) or `docker login ghcr.io` on the server with a personal
+access token that has `read:packages`.
+
 Caching: stations 1 h, geometry 24 h, config 60 s, health `no-store`. Security headers are minimal
 (`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
 map pulls tiles from `tiles.openfreemap.org` and `s3.amazonaws.com`, plus `tiles.openrailwaymap.org`
