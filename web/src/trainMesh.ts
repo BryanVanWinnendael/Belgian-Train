@@ -7,6 +7,38 @@
  * windows come out near-black and the roof a shade darker.
  */
 
+import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
+
+/**
+ * SimpleMeshLayer that encodes picking colours from a per-instance index attribute, the way
+ * PathLayer does, instead of `gl_InstanceID`. Shaders reading `gl_InstanceID` draw nothing in
+ * Chromium 148's ANGLE (Helium) and Zen; this is also why deck's ScatterplotLayer dots failed there.
+ */
+export class IndexedMeshLayer<D> extends SimpleMeshLayer<D> {
+  static override layerName = 'IndexedMeshLayer';
+
+  override getShaders() {
+    const shaders = super.getShaders();
+    const vs = (shaders.vs as string)
+      .replace('in vec4 instanceColors;', 'in vec4 instanceColors;\nin float instanceIndexes;')
+      .replace('picking_getPickingColorFromInstanceID()', 'picking_getPickingColorFromIndex(instanceIndexes)');
+    return { ...shaders, vs };
+  }
+
+  override initializeState() {
+    super.initializeState();
+    this.getAttributeManager()!.addInstanced({
+      instanceIndexes: {
+        size: 1,
+        update: (attribute, { numInstances }) => {
+          const value = attribute.value!;
+          for (let i = 0; i < numInstances; i += 1) value[i] = i;
+        },
+      },
+    });
+  }
+}
+
 type Vec3 = [number, number, number];
 type Shade = number;
 

@@ -1,5 +1,4 @@
 import { PathLayer, TextLayer } from '@deck.gl/layers';
-import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent } from 'maplibre-gl';
@@ -19,7 +18,7 @@ import {
 } from '@belgiantrain/shared';
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
-import { TRAIN_MESHES } from './trainMesh.js';
+import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
 import type { TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
@@ -568,7 +567,7 @@ export class LiveTrains {
       }),
       ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
         (mesh) =>
-          new SimpleMeshLayer<CarDatum>({
+          new IndexedMeshLayer<CarDatum>({
             id: `train-cars-${mesh}`,
             data: carData.filter((datum) => datum.mesh === mesh),
             mesh: TRAIN_MESHES[mesh],
