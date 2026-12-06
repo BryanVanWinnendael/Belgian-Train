@@ -294,6 +294,12 @@ func (h *Hub) handleViewport(c *wsClient, raw []byte) {
 	comps.prioritise(visible, zoom, now)
 }
 
+func (h *Hub) hasClients() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients) > 0
+}
+
 func (h *Hub) start(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(time.Second)

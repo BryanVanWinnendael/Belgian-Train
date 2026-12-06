@@ -59,7 +59,7 @@ func notModified(w http.ResponseWriter, r *http.Request, etag string) bool {
 	return false
 }
 
-// timedWriter adds the Fastify onSend headers when the status is written.
+// timedWriter adds Server-Timing and the security headers when the status is written.
 type timedWriter struct {
 	http.ResponseWriter
 	r       *http.Request

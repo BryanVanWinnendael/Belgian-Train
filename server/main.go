@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"syscall"
@@ -111,6 +112,11 @@ func every(ctx context.Context, d time.Duration, fn func()) {
 }
 
 func main() {
+	// Live data is ~30 MB; the default GOGC=100 lets the heap reach twice that between collections.
+	// GC here is cheap (sub-ms every few seconds), so trade a little CPU for memory. GOGC env wins.
+	if _, ok := os.LookupEnv("GOGC"); !ok {
+		debug.SetGCPercent(25)
+	}
 	root := findRoot()
 	// Like process.loadEnvFile: variables already set in the environment win.
 	loadEnvFile(filepath.Join(root, ".env"))
@@ -126,7 +132,11 @@ func main() {
 	app.feed.start()
 	app.comps.start()
 	every(ctx, 5*time.Minute, app.geometry.trySave)
+	every(ctx, time.Minute, func() { app.geometry.dropIdleGraph(10 * time.Minute) })
 	every(ctx, 10*time.Second, func() {
+		if !app.hub.hasClients() {
+			return // compositions are only shown to visitors; don't fetch them for nobody
+		}
 		app.mu.Lock()
 		trains := app.engine.snapshot(app.clock())
 		app.mu.Unlock()

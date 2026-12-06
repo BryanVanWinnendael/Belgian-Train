@@ -9,11 +9,26 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+func TestDropIdleGraph(t *testing.T) {
+	g := &GeometryService{mu: &sync.Mutex{}, log: func(string, ...any) {}}
+	g.graph, g.graphLoaded, g.graphUsed = &railGraph{}, true, time.Now()
+	g.dropIdleGraph(time.Minute)
+	if g.graph == nil {
+		t.Fatal("graph used just now was dropped")
+	}
+	g.graphUsed = time.Now().Add(-2 * time.Minute)
+	g.dropIdleGraph(time.Minute)
+	if g.graph != nil || g.graphLoaded {
+		t.Fatal("idle graph was kept; it must be dropped and marked for reload")
+	}
+}
 
 func TestServiceDateBaseAcrossDST(t *testing.T) {
 	// 2026-03-29 has 23 hours in Brussels; noon-minus-12h keeps 12:00 at base+12h.

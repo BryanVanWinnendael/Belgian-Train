@@ -51,6 +51,7 @@ type GeometryService struct {
 	cacheFile   string
 	graph       *railGraph
 	graphLoaded bool
+	graphUsed   time.Time
 	dirty       bool
 	loadMs      float64
 }
@@ -284,6 +285,7 @@ func (g *GeometryService) resolveStationNode(graph *railGraph, stopID string, st
 }
 
 func (g *GeometryService) loadGraph() *railGraph {
+	g.graphUsed = time.Now()
 	if g.graphLoaded {
 		return g.graph
 	}
@@ -303,6 +305,21 @@ func (g *GeometryService) loadGraph() *railGraph {
 		g.log("geometry: rail graph loaded: %d nodes, %d edges, %d pre-snapped stations", graph.nodeCount(), graph.edgeCount, len(graph.stations))
 	}
 	return graph
+}
+
+// dropIdleGraph frees the rail graph when no segment needed routing for `idle`. Most segments come
+// from the geometry cache, so the graph is only needed for new station pairs; it reloads on demand.
+func (g *GeometryService) dropIdleGraph(idle time.Duration) {
+	g.mu.Lock()
+	drop := g.graph != nil && time.Since(g.graphUsed) > idle
+	if drop {
+		g.graph, g.graphLoaded = nil, false
+	}
+	g.mu.Unlock()
+	if drop {
+		debug.FreeOSMemory()
+		g.log("geometry: rail graph unloaded after %v unused", idle)
+	}
 }
 
 func (g *GeometryService) String() string {
