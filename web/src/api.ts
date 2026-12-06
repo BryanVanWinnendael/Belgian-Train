@@ -1,4 +1,4 @@
-import type { FeedMode, Health, Station, TrainDetail, TripGeometry } from '@belgiantrain/shared';
+import type { Disturbance, FeedMode, Health, Station, TrainDetail, TripGeometry } from '@belgiantrain/shared';
 
 export interface AppConfig {
   mode: FeedMode;
@@ -37,6 +37,7 @@ export const api = {
   config: () => fetch('/api/config').then((response) => json<AppConfig>(response)),
   stations: () => fetch('/api/stations').then((response) => json<Station[]>(response)),
   health: () => fetch('/api/health').then((response) => json<Health>(response)),
+  disturbances: () => fetch('/api/disturbances').then((response) => json<Disturbance[]>(response)),
   tripGeometry: (tripId: string, signal?: AbortSignal) =>
     fetch(`/api/trips/${encodeURIComponent(tripId)}/geometry`, { signal }).then((response) => json<TripGeometry>(response)),
   // Trip ids already include the service date (IC2811_20261205).

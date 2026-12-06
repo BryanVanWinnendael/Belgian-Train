@@ -28,6 +28,8 @@ type App struct {
 	comps    *CompositionService
 	perf     *Perf
 	hub      *Hub
+
+	disturbances *DisturbanceService
 }
 
 func loggers(level string) (info, warn func(string, ...any)) {
@@ -83,6 +85,10 @@ func buildApp(cfg *Config) (*App, error) {
 		}
 		perf.phase("fixtureWarmUp", msSince(started))
 	}
+	app.disturbances = &DisturbanceService{client: client, file: cfg.DisturbancesFile, warn: warn}
+	if mode == "fixture" || cfg.DisturbancesFile != "" {
+		app.disturbances.refresh()
+	}
 	app.comps = newCompositionService(cfg, client, app.clock, info)
 	app.engine = newEngine(cfg, app.schedule, app.geometry, app.feed, app.comps)
 	started = time.Now()
@@ -133,6 +139,11 @@ func main() {
 	app.comps.start()
 	every(ctx, 5*time.Minute, app.geometry.trySave)
 	every(ctx, time.Minute, func() { app.geometry.dropIdleGraph(10 * time.Minute) })
+	if app.feed.mode == "live" || cfg.DisturbancesFile != "" {
+		// One request per 5 minutes from the shared iRail budget; the feed changes slowly.
+		go app.disturbances.refresh()
+		every(ctx, 5*time.Minute, app.disturbances.refresh)
+	}
 	every(ctx, 10*time.Second, func() {
 		if !app.hub.hasClients() {
 			return // compositions are only shown to visitors; don't fetch them for nobody

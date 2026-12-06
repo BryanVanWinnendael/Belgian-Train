@@ -113,6 +113,18 @@ export interface TrainDetail extends TrainView {
   stops: StopDetail[];
   /** First stop in `stops` when the server returned a window instead of the full list. */
   stopOffset?: number;
+  /** Disturbances whose title names stations on this route (a heuristic: iRail does not link them). */
+  disturbances?: Disturbance[];
+}
+
+/** iRail /v1/disturbances item: unplanned disturbance or planned works. */
+export interface Disturbance {
+  id: string;
+  title: string;
+  description: string;
+  type: 'disturbance' | 'planned' | string;
+  link?: string;
+  timestampMs: number;
 }
 
 /** Client → server: which part of the map is being watched (at most once per second). */

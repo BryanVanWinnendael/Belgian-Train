@@ -6,6 +6,25 @@
     { "id": "BE.NMBS.008841004", "name": "Liège-Guillemins", "lat": 50.6243, "lon": 5.5667 },
     { "id": "BE.NMBS.008892007", "name": "Gent-Sint-Pieters", "lat": 51.0198, "lon": 3.7095 }
   ],
+  "disturbances": [
+    {
+      "id": "0",
+      "title": "Bruxelles-Nord / Brussel-Noord - Anvers-Central / Antwerpen-Centraal",
+      "description": "Fixture: works on the track. Some trains run with a delay.\nMeer info",
+      "type": "planned",
+      "link": "https://www.belgiantrain.be/",
+      "timestamp": "1796294534",
+      "descriptionLinks": { "number": "1", "descriptionLink": [{ "id": "0", "link": "https://www.belgiantrain.be/", "text": "Meer info" }] }
+    },
+    {
+      "id": "1",
+      "title": "Hasselt - Genk",
+      "description": "Fixture: a disturbance that matches no fixture train.",
+      "type": "disturbance",
+      "link": "",
+      "timestamp": "1796294000"
+    }
+  ],
   "trips": [
     {
       "vehicle": "IC3033",

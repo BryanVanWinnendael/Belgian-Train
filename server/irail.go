@@ -424,6 +424,8 @@ type fixtureTrip struct {
 type irailFixture struct {
 	Stations []Station     `json:"stations"`
 	Trips    []fixtureTrip `json:"trips"`
+	// Served as-is in iRail's /v1/disturbances shape.
+	Disturbances []jsonObj `json:"disturbances"`
 }
 
 func loadFixture(path string) (*irailFixture, error) {
@@ -598,6 +600,12 @@ func (t *fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		status, body = t.liveboard(params.Get("id"))
 	case "/v1/vehicle":
 		status, body = t.vehicle(params.Get("id"), params.Get("date"))
+	case "/v1/disturbances":
+		rows := make([]any, 0, len(t.fixture.Disturbances))
+		for _, d := range t.fixture.Disturbances {
+			rows = append(rows, d)
+		}
+		status, body = 200, jsonObj{"version": "1.4", "disturbance": rows}
 	}
 	data, _ := json.Marshal(body)
 	return &http.Response{

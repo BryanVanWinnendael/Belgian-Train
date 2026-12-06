@@ -21,6 +21,8 @@ const pmtilesProtocol = new Protocol();
 maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile.bind(pmtilesProtocol));
 
 export interface MapOptions {
+  /** Train data credit (iRail · SNCB/NMBS), shown in the map's "i" attribution. */
+  attribution: string;
   styleLight: string;
   styleDark: string;
   terrainEnabled: boolean;
@@ -116,7 +118,7 @@ export function createMap(container: HTMLElement, options: MapOptions): MapLibre
     attributionControl: false,
   });
 
-  map.addControl(new AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors' }), 'bottom-right');
+  map.addControl(new AttributionControl({ compact: true, customAttribution: [options.attribution, '© OpenStreetMap contributors', 'OpenFreeMap', 'Natural Earth'] }), 'bottom-right');
 
   map.on('style.load', () => {
     setupStyle(map, options);

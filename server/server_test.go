@@ -16,6 +16,28 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestMatchDisturbances(t *testing.T) {
+	all := []Disturbance{
+		{ID: "works", Type: "planned", Title: "Bruges / Brugge - Aalter - Gand-Saint-Pierre / Gent-Sint-Pieters"},
+		{ID: "one-end", Type: "planned", Title: "Hasselt - Genk"},
+		{ID: "incident", Type: "disturbance", Title: "Liège-Guillemins: technical problem"},
+		{ID: "substring", Type: "disturbance", Title: "Pilot project Ledeberg"},
+	}
+	ids := func(route ...string) []string {
+		var out []string
+		for _, d := range matchDisturbances(all, route) {
+			out = append(out, d.ID)
+		}
+		return out
+	}
+	if got := ids("Oostende", "Brugge", "Gent-Sint-Pieters", "Brussel-Zuid/Midi"); !reflect.DeepEqual(got, []string{"works"}) {
+		t.Fatalf("works between two route stops: %v", got)
+	}
+	if got := ids("Hasselt", "Liege-Guillemins", "Lot", "Lede"); !reflect.DeepEqual(got, []string{"incident"}) {
+		t.Fatalf("one-stop works, accent-free incident, whole words only: %v", got)
+	}
+}
+
 func TestDropIdleGraph(t *testing.T) {
 	g := &GeometryService{mu: &sync.Mutex{}, log: func(string, ...any) {}}
 	g.graph, g.graphLoaded, g.graphUsed = &railGraph{}, true, time.Now()
@@ -130,6 +152,12 @@ func TestFixtureServer(t *testing.T) {
 	var health map[string]any
 	if getJSON("/api/health", &health) != 200 || health["mode"] != "fixture" || health["ready"] != true {
 		t.Fatalf("health: %v", health)
+	}
+	var disturbances []Disturbance
+	if getJSON("/api/disturbances", &disturbances) != 200 || len(disturbances) != 2 ||
+		disturbances[0].Description != "Fixture: works on the track. Some trains run with a delay." ||
+		disturbances[0].TimestampMs != 1796294534000 {
+		t.Fatalf("disturbances: %+v", disturbances)
 	}
 	var notFound map[string]any
 	if getJSON("/api/trains/NOPE_1", &notFound) != 404 || notFound["error"] != "Unknown trip" {

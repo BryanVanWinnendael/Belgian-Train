@@ -118,6 +118,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/trips/{tripId}/geometry", a.tripGeometry)
 	mux.HandleFunc("GET /api/geometry/{from}/{to}", a.segmentGeometry)
 	mux.HandleFunc("GET /api/trains/{tripId}", a.train)
+	mux.HandleFunc("GET /api/disturbances", a.disturbanceList)
 	mux.HandleFunc("GET /api/health", a.health)
 	mux.HandleFunc("GET /api/config", a.config)
 	// PMTiles only for the large offline datasets; range requests keep tile reads small.
@@ -208,12 +209,30 @@ func (a *App) train(w http.ResponseWriter, r *http.Request) {
 	// Trip ids include the service date, so there is exactly one candidate.
 	a.mu.Lock()
 	detail := a.engine.detail(tripID, at, r.URL.Query().Get("window") == "1")
+	var names []string
+	if trip := a.schedule.TripsByID[tripID]; trip != nil {
+		for _, s := range trip.Stops { // the full route, also when detail is a window
+			names = append(names, a.schedule.Stations[s.StopID].Name)
+		}
+	}
 	a.mu.Unlock()
 	if detail == nil {
 		writeError(w, r, http.StatusNotFound, "Trip is not currently running")
 		return
 	}
+	all, _ := a.disturbances.all()
+	detail.Disturbances = matchDisturbances(all, names)
 	writeJSON(w, r, http.StatusOK, detail)
+}
+
+func (a *App) disturbanceList(w http.ResponseWriter, r *http.Request) {
+	all, loaded := a.disturbances.all()
+	if !loaded {
+		writeError(w, r, http.StatusServiceUnavailable, "Disturbances not loaded yet")
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	writeJSON(w, r, http.StatusOK, all)
 }
 
 func (a *App) health(w http.ResponseWriter, r *http.Request) {

@@ -28,6 +28,7 @@ import {
   type MapOptions,
 } from './map.js';
 import { lineHex } from './colors.js';
+import { renderDisturbances } from './disturbances.js';
 import { perf } from './perf.js';
 import type { LiveTrains } from './trains.js';
 import type { StationLayer } from './stations.js';
@@ -38,6 +39,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
   <div id="map" class="map"></div>
 
+  <div class="top-left">
   <div class="count-pill" id="count-pill">
     <span class="count-icon" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v11a3 3 0 0 1-2 2.8V20a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H9v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-1.2A3 3 0 0 1 4 16V5a2 2 0 0 1 2-2Zm1 3v5h10V6H7Zm1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/></svg>
@@ -47,12 +49,24 @@ app.innerHTML = `
       <svg class="chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="m4 6 4 4 4-4"/></svg>
     </button>
   </div>
+  <button id="disturbances" class="control pill-control" type="button" aria-label="Disturbances and works" aria-expanded="false" aria-controls="disturbance-panel">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2.5 1.5 21h21L12 2.5Zm-1 7h2v6h-2v-6Zm0 8h2v2h-2v-2Z"/></svg>
+    <span id="disturbance-count" class="control-badge" hidden></span>
+  </button>
+  </div>
+
+  <div id="disturbance-panel" class="disturbance-panel" hidden>
+    <h2 class="disturbance-heading">Disturbances &amp; works</h2>
+    <div id="disturbance-list" class="disturbance-list"><p class="disturbance-meta">Loading…</p></div>
+    <p class="disturbance-meta">Source: SNCB/NMBS via iRail. Refreshed every 5 minutes.</p>
+  </div>
 
   <div id="filter-panel" class="filter-panel" hidden>
     <label class="search">
       <span class="sr-only">Search trains or stations</span>
       <input id="search" type="search" placeholder="Train number or station…" autocomplete="off" />
     </label>
+    <button id="category-all" class="filter-all" type="button">Deselect all</button>
     <div id="category-filters" class="filter-list" role="group" aria-label="Filter by category"></div>
     <label class="switch-row">
       <span>Delayed only</span>
@@ -68,7 +82,7 @@ app.innerHTML = `
     </button>
     <button id="dimension" class="control text-control" type="button" aria-label="Toggle 2D or 3D">3D</button>
     <button id="dark-mode" class="control" type="button" aria-label="Toggle dark mode" aria-pressed="false">
-      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/><path fill="currentColor" d="M17 3.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"/></svg>
       <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
     </button>
     <div class="control-wrap">
@@ -110,6 +124,11 @@ app.innerHTML = `
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
+    <section id="detail-disturbances-wrap" class="detail-disturbances" hidden>
+      <h3 class="disturbance-heading">May affect this train</h3>
+      <div id="detail-disturbances" class="disturbance-list"></div>
+      <p class="disturbance-meta">Matched by station names on the route; iRail does not link disturbances to trains.</p>
+    </section>
     <ol id="detail-stops" class="stops"></ol>
     <button id="detail-more" class="detail-more" type="button" hidden></button>
     <p id="detail-note" class="detail-note"></p>
@@ -118,9 +137,6 @@ app.innerHTML = `
 
   <footer class="footer">
     <span class="footer-status"><span id="mode">connecting…</span> · <span id="freshness">…</span></span>
-    <span id="attribution">Source: SNCB/NMBS - Open Data</span>
-    <span class="trains-scope">Trains: Belgium (SNCB/NMBS)</span>
-    <span class="estimate">Positions and speeds are estimated from the timetable plus real-time delays.</span>
   </footer>
   <div id="loading" class="loading">Loading map…</div>
   <div id="debug" class="debug" hidden></div>`;
@@ -129,10 +145,10 @@ const loading = document.querySelector<HTMLDivElement>('#loading')!;
 const modePill = document.querySelector<HTMLSpanElement>('#mode')!;
 const freshnessPill = document.querySelector<HTMLSpanElement>('#freshness')!;
 const countText = document.querySelector<HTMLSpanElement>('#count')!;
-const attribution = document.querySelector<HTMLSpanElement>('#attribution')!;
 const countToggle = document.querySelector<HTMLButtonElement>('#count-toggle')!;
 const filterPanel = document.querySelector<HTMLDivElement>('#filter-panel')!;
 const searchInput = document.querySelector<HTMLInputElement>('#search')!;
+const categoryAll = document.querySelector<HTMLButtonElement>('#category-all')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
 const delayedOnly = document.querySelector<HTMLInputElement>('#delayed-only')!;
 const trainList = document.querySelector<HTMLUListElement>('#train-list')!;
@@ -159,6 +175,46 @@ const fullscreenButton = document.querySelector<HTMLButtonElement>('#fullscreen'
 const zoomInButton = document.querySelector<HTMLButtonElement>('#zoom-in')!;
 const zoomOutButton = document.querySelector<HTMLButtonElement>('#zoom-out')!;
 const debugOverlay = document.querySelector<HTMLDivElement>('#debug')!;
+const disturbanceButton = document.querySelector<HTMLButtonElement>('#disturbances')!;
+const disturbanceCount = document.querySelector<HTMLSpanElement>('#disturbance-count')!;
+const disturbancePanel = document.querySelector<HTMLDivElement>('#disturbance-panel')!;
+const disturbanceList = document.querySelector<HTMLDivElement>('#disturbance-list')!;
+const detailDisturbancesWrap = document.querySelector<HTMLElement>('#detail-disturbances-wrap')!;
+const detailDisturbances = document.querySelector<HTMLDivElement>('#detail-disturbances')!;
+
+function loadDisturbances(): void {
+  api
+    .disturbances()
+    .then((list) => {
+      const unplanned = list.filter((d) => d.type !== 'planned').length;
+      disturbanceCount.hidden = unplanned === 0;
+      disturbanceCount.textContent = String(unplanned);
+      disturbanceButton.setAttribute(
+        'aria-label',
+        `Disturbances and works (${unplanned} disruptions, ${list.length - unplanned} works)`,
+      );
+      if (list.length > 0) renderDisturbances(disturbanceList, list);
+      else {
+        delete disturbanceList.dataset.key;
+        disturbanceList.replaceChildren('No disturbances or works reported.');
+      }
+    })
+    .catch(() => {
+      if (!disturbanceList.dataset.key) disturbanceList.replaceChildren('Disturbances are not available right now.');
+    });
+}
+loadDisturbances();
+setInterval(loadDisturbances, 5 * 60_000);
+disturbanceButton.addEventListener('click', () => {
+  const open = disturbancePanel.hidden;
+  disturbancePanel.hidden = !open;
+  disturbanceButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    filterPanel.hidden = true; // both drop down from the top left
+    countToggle.setAttribute('aria-expanded', 'false');
+    loadDisturbances();
+  }
+});
 
 let config: AppConfig | null = null;
 let mapOptions: MapOptions | null = null;
@@ -266,13 +322,9 @@ function delayClass(seconds: number): string {
   return 'ok';
 }
 
-function activeCategories(): Set<string> {
-  return new Set([...categoryStates.entries()].filter(([, enabled]) => enabled).map(([category]) => category));
-}
-
 function matches(train: TrainView): boolean {
-  const enabled = activeCategories();
-  if (enabled.size > 0 && !enabled.has(train.category)) return false;
+  // Only explicitly unchecked categories hide trains, so "deselect all" really shows none.
+  if (categoryStates.get(train.category) === false) return false;
   if (delayedFilter && train.delaySec < 60) return false;
   const query = searchText.trim().toLowerCase();
   if (!query) return true;
@@ -300,6 +352,12 @@ function renderCategoryFilters(categories: string[]): void {
       </label>`;
     })
     .join('');
+  updateCategoryAll();
+}
+
+function updateCategoryAll(): void {
+  const anyOn = [...categoryStates.values()].some(Boolean);
+  categoryAll.textContent = anyOn ? 'Deselect all' : 'Select all';
 }
 
 function categoryColor(category: string): string {
@@ -357,6 +415,7 @@ function selectTrain(id: string | null, fly = true): void {
     lastDetail = null;
     stopsExpanded = false;
     detailNote.textContent = '';
+    detailDisturbancesWrap.hidden = true;
     detailSource.textContent = '';
     detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
     detailMore.hidden = true;
@@ -539,6 +598,9 @@ function renderStops(train: TrainDetail): void {
 }
 
 function renderDetailFooter(train: TrainDetail): void {
+  const matched = train.disturbances ?? [];
+  detailDisturbancesWrap.hidden = matched.length === 0;
+  renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
   const notes = [
     'Times are real-time predictions where available, otherwise the timetable.',
@@ -624,12 +686,12 @@ async function boot(): Promise<void> {
   config = await api.config();
   perf.mark('config');
   perf.measure('config', 'boot-start', 'config');
-  attribution.textContent = `${config.attribution} · © OpenStreetMap contributors · OpenFreeMap · Natural Earth`;
   const dark = await toggleDarkBySystem();
   document.body.classList.toggle('dark', dark);
   darkButton.setAttribute('aria-pressed', String(dark));
 
   mapOptions = {
+    attribution: config.attribution,
     styleLight: config.mapStyleLight,
     styleDark: config.mapStyleDark,
     terrainEnabled: config.terrainEnabled,
@@ -766,6 +828,10 @@ async function boot(): Promise<void> {
     const open = filterPanel.hidden;
     filterPanel.hidden = !open;
     countToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      disturbancePanel.hidden = true;
+      disturbanceButton.setAttribute('aria-expanded', 'false');
+    }
   });
 
   compass.addEventListener('click', () => {
@@ -834,6 +900,14 @@ async function boot(): Promise<void> {
     const input = event.target as HTMLInputElement;
     if (!input.dataset.category) return;
     categoryStates.set(input.dataset.category, input.checked);
+    updateCategoryAll();
+    applyFilter();
+  });
+  categoryAll.addEventListener('click', () => {
+    const on = ![...categoryStates.values()].some(Boolean);
+    for (const category of categoryStates.keys()) categoryStates.set(category, on);
+    for (const input of categoryFilters.querySelectorAll<HTMLInputElement>('input[data-category]')) input.checked = on;
+    updateCategoryAll();
     applyFilter();
   });
   trainList.addEventListener('click', (event) => {

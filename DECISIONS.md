@@ -203,7 +203,13 @@ history before `bb898b6`).
 - **Follow is a per-frame `setCenter`**, not a camera animation, and stops on `dragstart`.
 - **Mobile uses bottom sheets with map padding**, so the selected train is not centred behind a sheet.
 - **The count pill is the only top-level list UI**: search, filters and the list live in its
-  dropdown. The right stack is compass, 3D/2D, dark mode, layers, locate, fullscreen and zoom.
+  dropdown. The disturbances button sits next to it. The right stack is compass, 3D/2D, dark
+  mode, layers, locate, fullscreen and zoom.
+- **Disturbances are matched to trains by station names, on the server.** iRail's feed has no train
+  or station ids, only titles like `Bruges / Brugge - Aalter - Gand-Saint-Pierre / Gent-Sint-Pieters`.
+  Names are compared accent-free and as whole words, per `/` half; planned works need two route
+  stations in the title, unplanned disruptions one. It runs server-side because the browser often
+  only has a window of the stops. Disturbance text is rendered with `textContent` only.
 - **Click path.** The core panel renders from the in-memory train; trip geometry is requested at
   click time and the detail request carries `serviceDate`. The detail refresh always refetches; the
   cache only paints the first frame. Failed geometry fetches back off (60 s after a 404, 5 s

@@ -1,0 +1,30 @@
+{
+  "version": "1.4",
+  "disturbance": [
+    {
+      "id": "0",
+      "title": "MOCK - Malines / Mechelen - Anvers-Central / Antwerpen-Centraal",
+      "description": "MOCK DATA. Disrupted traffic between Mechelen and Antwerpen-Centraal because of a signalling failure.\n\nTrains between Mechelen and Antwerpen-Centraal may be delayed by up to 30 minutes. Some S1 trains are cancelled between Mechelen and Antwerpen-Centraal.\n\nPlan extra travel time.",
+      "type": "disturbance",
+      "link": "https://www.belgiantrain.be/",
+      "timestamp": "1796594400"
+    },
+    {
+      "id": "1",
+      "title": "MOCK - Bruxelles-Midi / Brussel-Zuid",
+      "description": "MOCK DATA. Disrupted traffic at Brussel-Zuid because of a person hit by a train.\n\nThe emergency services are on site. Trains to and from Brussel-Zuid may be delayed or diverted. Expected end of the disruption: 21:00.",
+      "type": "disturbance",
+      "link": "",
+      "timestamp": "1796598000"
+    },
+    {
+      "id": "2",
+      "title": "MOCK - Louvain / Leuven - Liège-Guillemins / Luik-Guillemins",
+      "description": "MOCK DATA. During the weekend of 12-13/12 Infrabel is working on the track.\n\nAn SNCB-NMBS bus replaces most IC trains between Leuven and Liège-Guillemins. The travel planner takes these changes into account.\nMeer info",
+      "type": "planned",
+      "link": "https://www.belgiantrain.be/",
+      "timestamp": "1796290000",
+      "descriptionLinks": { "number": "1", "descriptionLink": [{ "id": "0", "link": "https://www.belgiantrain.be/", "text": "Meer info" }] }
+    }
+  ]
+}

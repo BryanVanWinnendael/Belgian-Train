@@ -3,7 +3,7 @@
 Shows running SNCB/NMBS trains on an interactive map. All train data — stations,
 timetables, delays, cancellations and compositions — comes from the [iRail API](https://docs.irail.be).
 Positions and speeds are **estimated** from the scheduled times plus the reported delays — there is no
-public train GPS feed. The UI says so in the footer and detail panel.
+public train GPS feed. The UI says so in the train detail panel.
 
 Trains use three levels of detail: a dot when zoomed out, an upright line-number pill at city zoom,
 and true-scale 3D cars (with real iRail compositions) at street zoom.
@@ -165,7 +165,7 @@ departures derived from the trains already in memory — no extra request.
 
 The right-hand stack holds compass, 3D/2D, dark mode, layers, locate, fullscreen and zoom. The
 top-left count pill opens search, category filters, a delayed-only switch and the train list. Map
-attribution is the compact “i” bottom-right; the data attribution is in the footer.
+attribution is the compact “i” bottom-right and also credits the train data; the footer only shows the live status.
 
 ## Using the map
 
@@ -179,6 +179,22 @@ attribution is the compact “i” bottom-right; the data attribution is in the 
   the OpenRailwayMap overlay (off by default) and **Street & place names** (off by default). Turning names off hides
   road, POI, water, town and village labels and keeps cities, countries and station names. Text baked
   into the OpenRailwayMap tiles stays visible.
+
+## Disturbances (iRail)
+
+The warning button next to the train count (top left) lists every current disruption and planned works
+from iRail's `/v1/disturbances` (the NMBS feed), unplanned first; the badge counts the unplanned
+ones. The server fetches the list once every 5 minutes through the same token bucket and serves it
+as `GET /api/disturbances`.
+
+The train detail panel shows the items that **may** affect that train. iRail does not link
+disturbances to trains, so the server matches station names on the train's full route against each
+title: works need two route stations in the title (`Hasselt - Genk`), an unplanned disruption one.
+Expect the odd miss (a title naming a place that is not a station) or false hit (works on another
+line between the same two stations).
+
+To see it when iRail reports nothing, set `DISTURBANCES_FILE=fixtures/disturbances-mock.json`: the
+trains stay live, the disturbances come from that file (re-read every 5 minutes).
 
 ## Rail composition (iRail)
 
@@ -401,7 +417,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ```
 
 Caching: stations 1 h, segment geometry 24 h, trip geometry 5 min (diversions change it), config
-60 s, health `no-store`, hashed web assets immutable. Security headers are minimal
+and disturbances 60 s, health `no-store`, hashed web assets immutable. Security headers are minimal
 (`nosniff`, referrer policy). A reverse proxy should add TLS and a CSP if you deploy publicly; the
 map pulls tiles from `tiles.openfreemap.org` and `s3.amazonaws.com`, plus `tiles.openrailwaymap.org`
 when a user turns that overlay on. OpenRailwayMap's public tile server is not meant for heavy
@@ -430,7 +446,7 @@ This is a single-process, in-memory design chosen for a public map with a few hu
 
 - Go (`server/server_test.go`, `npm run test:go`): the server on the offline iRail fixture — REST,
   WebSocket snapshot/diff, stations with importance, train detail — plus DST service dates, train id
-  mapping and unit kinds, shortest path, the geometry cache format and idle graph unloading.
+  mapping and unit kinds, shortest path, the geometry cache format, idle graph unloading and disturbance matching.
 - TypeScript (Vitest): `shared/` (service-day times over 24 h and DST, interpolation/bearing/speed
   cap, midnight/dwell, exclusive LOD thresholds, per-car placement, WebSocket decoding, palette
   contrast) and `scripts/` (iRail parsing and feed scheduling, OSM parsing, graph snapping and
@@ -445,8 +461,8 @@ This is a single-process, in-memory design chosen for a public map with a few hu
 ## Data attribution
 
 All train data comes from the iRail API (operated by the Belgian open-data community, based on
-SNCB/NMBS data). The UI footer shows `Source: iRail API · SNCB/NMBS` plus a statement that
-positions and speeds are estimated. Map data: OpenFreeMap / OpenMapTiles / OpenStreetMap, shown by
+SNCB/NMBS data). The map's "i" attribution shows `Source: iRail API · SNCB/NMBS`, and the train
+detail panel says positions and speeds are estimated. Map data: OpenFreeMap / OpenMapTiles / OpenStreetMap, shown by
 MapLibre's attribution control; Benelux outlines come from Natural Earth (public domain). Check the
 current terms on [docs.irail.be](https://docs.irail.be) before publishing, stay within the request
 limit, and keep all attribution visible if you fork this project.

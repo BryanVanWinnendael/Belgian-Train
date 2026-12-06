@@ -57,6 +57,8 @@ type TrainDetail struct {
 	TrainView
 	Stops      []StopDetail `json:"stops"`
 	StopOffset *int         `json:"stopOffset,omitempty"`
+	// Disturbances whose title names stations on this route (a heuristic; see disturbances.go).
+	Disturbances []Disturbance `json:"disturbances,omitempty"`
 }
 
 type PredStop struct {

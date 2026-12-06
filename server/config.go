@@ -20,6 +20,7 @@ const (
 type Config struct {
 	Root                      string
 	IRailFixture              string
+	DisturbancesFile          string // mock iRail /v1/disturbances JSON instead of the API (demos)
 	MaxSnapDistanceM          float64
 	MaxSpeedKmh               float64
 	PreDepartureMinutes       float64
@@ -115,6 +116,10 @@ func loadConfig(root string, lookup lookupFunc) *Config {
 	if fixture != "" {
 		fixture = resolvePath(root, fixture)
 	}
+	disturbancesFile := str("DISTURBANCES_FILE", "")
+	if disturbancesFile != "" {
+		disturbancesFile = resolvePath(root, disturbancesFile)
+	}
 	geometryMode := "auto"
 	if v, _ := lookup("GEOMETRY_MODE"); v == "straight" {
 		geometryMode = v
@@ -143,6 +148,7 @@ func loadConfig(root string, lookup lookupFunc) *Config {
 	return &Config{
 		Root:                      root,
 		IRailFixture:              fixture,
+		DisturbancesFile:          disturbancesFile,
 		MaxSnapDistanceM:          num("MAX_SNAP_DISTANCE_M", 300),
 		MaxSpeedKmh:               num("MAX_SPEED_KMH", 200),
 		PreDepartureMinutes:       num("PRE_DEPARTURE_MINUTES", 0),
