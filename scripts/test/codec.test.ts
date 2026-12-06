@@ -2,9 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { GeoPoint, SegmentGeometry, TripGeometry } from '@belgiantrain/shared';
-import { loadConfig } from '../src/config.js';
-import { decodeGeometryCache, encodeGeometryCache, geometryCachePath } from '../src/geometry/codec.js';
-import { GeometryService } from '../src/geometry/service.js';
+import { loadConfig } from '../lib/config.js';
+import { decodeGeometryCache, encodeGeometryCache, geometryCachePath } from '../lib/geometry/codec.js';
+import { GeometryService } from '../lib/geometry/service.js';
 import { shortSchedule, tempDataDir } from './helpers.js';
 
 // Points are stored as float32 (~1 m precision), so compare coordinates approximately.

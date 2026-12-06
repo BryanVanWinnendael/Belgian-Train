@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+func TestServiceDateBaseAcrossDST(t *testing.T) {
+	// 2026-03-29 has 23 hours in Brussels; noon-minus-12h keeps 12:00 at base+12h.
+	base := serviceDateBase("2026-03-29")
+	noon := time.Date(2026, 3, 29, 12, 0, 0, 0, brussels).Unix()
+	if float64(noon)-base != 12*3600 {
+		t.Fatalf("base %v is not noon-12h", base)
+	}
+	if serviceDateBase("nope") != 0 {
+		t.Fatal("bad date should give 0")
+	}
+}
+
+func TestIrailTrainIDAndUnitKinds(t *testing.T) {
+	for in, want := range map[string]string{"IC 3033": "IC3033", "BE.NMBS.S12345": "S12345", "IC-3033": "", "": ""} {
+		if got := irailTrainID(in); got != want {
+			t.Errorf("irailTrainID(%q) = %q, want %q", in, got, want)
+		}
+	}
+	units := []compositionUnit{{parentType: "AM08", subType: "c"}, {parentType: "AM08", subType: "b"}, {parentType: "AM08", subType: "a"},
+		{parentType: "AM08", subType: "a"}, {parentType: "AM08", subType: "b"}, {parentType: "AM08", subType: "c"}}
+	want := []string{"cabFront", "coach", "cabRear", "cabFront", "coach", "cabRear"}
+	if got := unitKinds(units); !reflect.DeepEqual(got, want) {
+		t.Errorf("unitKinds = %v, want %v", got, want)
+	}
+	hauled := []compositionUnit{{parentType: "HLE18"}, {parentType: "M6", subType: "B"}, {parentType: "M6", subType: "BXCT"}}
+	if got := unitKinds(hauled); !reflect.DeepEqual(got, []string{"loco", "coach", "cabRear"}) {
+		t.Errorf("hauled unitKinds = %v", got)
+	}
+}
+
+func TestShortestPathPrefersCheaperRoute(t *testing.T) {
+	g := newRailGraph([][2]float64{{0, 0}, {0, 1}, {0, 2}, {1, 1}}, [][3]float64{{0, 1, 1}, {1, 2, 1}, {0, 3, 1}, {3, 2, 5}}, nil)
+	if got := g.shortestPath([]int{0}, []int{2}); !reflect.DeepEqual(got, []int{0, 1, 2}) {
+		t.Fatalf("path = %v", got)
+	}
+	// Scratch arrays must be reset for the next run.
+	if got := g.shortestPath([]int{3}, []int{1}); !reflect.DeepEqual(got, []int{3, 0, 1}) {
+		t.Fatalf("second path = %v", got)
+	}
+}
+
+func TestGeometryCodecRoundTrip(t *testing.T) {
+	segments := []*SegmentGeometry{makeGeometry("a__b", []GeoPoint{{4.35, 50.84}, {4.4, 50.9}}, false)}
+	data, err := encodeGeometryCache(segments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeGeometryCache(data)
+	if err != nil || decoded["a__b"].LengthM != segments[0].LengthM || len(decoded["a__b"].Points) != 2 {
+		t.Fatalf("round trip failed: %v %+v", err, decoded)
+	}
+	if _, err := decodeGeometryCache(data[:len(data)/2]); err == nil {
+		t.Fatal("truncated cache should fail")
+	}
+	// The cache written by the TS server must decode.
+	real, err := os.ReadFile(filepath.Join(findRoot(), "data", "cache", "geometry.bin"))
+	if err != nil {
+		t.Skip("no data/cache/geometry.bin")
+	}
+	all, err := decodeGeometryCache(real)
+	if err != nil || len(all) == 0 {
+		t.Fatalf("real cache: %v (%d segments)", err, len(all))
+	}
+}
+
+func TestEncodeURIComponent(t *testing.T) {
+	if got := geometryID("BE.NMBS.008814001", "a b/é"); got != "BE.NMBS.008814001__a%20b%2F%C3%A9" {
+		t.Fatal(got)
+	}
+}
+
+// TestFixtureServer boots the whole app on the fixture and checks the HTTP and WS API.
+func TestFixtureServer(t *testing.T) {
+	root := findRoot()
+	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:15", "COMPOSITION_ENABLED": "false",
+		"DATA_DIR": t.TempDir(), "LOG_LEVEL": "silent"}
+	cfg := loadConfig(root, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	app, err := buildApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(app.routes())
+	defer server.Close()
+
+	getJSON := func(path string, v any) int {
+		res, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		_ = json.NewDecoder(res.Body).Decode(v)
+		return res.StatusCode
+	}
+	var stations []map[string]any
+	if getJSON("/api/stations", &stations) != 200 || len(stations) == 0 || stations[0]["importance"] == nil {
+		t.Fatalf("stations: %v", stations)
+	}
+	var health map[string]any
+	if getJSON("/api/health", &health) != 200 || health["mode"] != "fixture" || health["ready"] != true {
+		t.Fatalf("health: %v", health)
+	}
+	var notFound map[string]any
+	if getJSON("/api/trains/NOPE_1", &notFound) != 404 || notFound["error"] != "Unknown trip" {
+		t.Fatalf("unknown trip: %v", notFound)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap struct {
+		Type   string          `json:"type"`
+		Mode   string          `json:"mode"`
+		Dict   DictionaryDelta `json:"dict"`
+		Trains [][]any         `json:"trains"`
+	}
+	if err := json.Unmarshal(data, &snap); err != nil || snap.Type != "snapshot" || snap.Mode != "fixture" || len(snap.Trains) == 0 {
+		t.Fatalf("snapshot: %v %s", err, data[:min(200, len(data))])
+	}
+	if len(snap.Trains[0]) != 20 {
+		t.Fatalf("compact train has %d fields", len(snap.Trains[0]))
+	}
+	tripID := snap.Dict.Strings[int(snap.Trains[0][0].(float64))]
+	var detail map[string]any
+	if getJSON("/api/trains/"+tripID+"?window=1", &detail) != 200 || detail["stops"] == nil || detail["stopOffset"] == nil {
+		t.Fatalf("detail: %v", detail)
+	}
+	app.hub.publish() // a diff must go out with remove as [] and positions
+	_, data, err = conn.Read(ctx)
+	if err != nil || !strings.Contains(string(data), `"type":"diff"`) || !strings.Contains(string(data), `"remove":[]`) {
+		t.Fatalf("diff: %v %s", err, data)
+	}
+}

@@ -160,22 +160,39 @@ export function nearestNode(nodes: Node[], point: Node, maxDistanceM: number): n
   return bestDistance <= maxDistanceM && best >= 0 ? best : null;
 }
 
-/** Undirected adjacency, built once per graph object and reused by routing and diagnostics. */
-const adjacencyCache = new WeakMap<RailGraph, Map<number, Array<[number, number]>>>();
+/**
+ * Undirected adjacency in CSR form: node i's neighbours are next/weight[start[i] .. start[i+1]).
+ * Built once per graph object and reused by routing and diagnostics. Typed arrays instead of a
+ * Map of [next, weight] tuples: ~7 MB instead of ~100 MB for the Belgian graph.
+ */
+interface Adjacency {
+  start: Uint32Array;
+  next: Uint32Array;
+  weight: Float64Array;
+}
 
-export function adjacencyOf(graph: RailGraph): Map<number, Array<[number, number]>> {
+const adjacencyCache = new WeakMap<RailGraph, Adjacency>();
+
+function adjacencyOf(graph: RailGraph): Adjacency {
   const cached = adjacencyCache.get(graph);
   if (cached) return cached;
-  const adjacency = new Map<number, Array<[number, number]>>();
-  const add = (node: number, next: number, weight: number): void => {
-    const list = adjacency.get(node);
-    if (list) list.push([next, weight]);
-    else adjacency.set(node, [[next, weight]]);
-  };
-  for (const [a, b, weight] of graph.edges) {
-    add(a, b, weight);
-    add(b, a, weight);
+  const n = graph.nodes.length;
+  const start = new Uint32Array(n + 1);
+  for (const [a, b] of graph.edges) {
+    start[a + 1]! += 1;
+    start[b + 1]! += 1;
   }
+  for (let i = 0; i < n; i += 1) start[i + 1]! += start[i]!;
+  const fill = start.slice(0, n);
+  const next = new Uint32Array(start[n]!);
+  const weight = new Float64Array(start[n]!);
+  for (const [a, b, metres] of graph.edges) {
+    next[fill[a]!] = b;
+    weight[fill[a]!++] = metres;
+    next[fill[b]!] = a;
+    weight[fill[b]!++] = metres;
+  }
+  const adjacency = { start, next, weight };
   adjacencyCache.set(graph, adjacency);
   return adjacency;
 }
@@ -193,7 +210,7 @@ const componentCache = new WeakMap<RailGraph, GraphComponents>();
 export function componentsOf(graph: RailGraph): GraphComponents {
   const cached = componentCache.get(graph);
   if (cached) return cached;
-  const adjacency = adjacencyOf(graph);
+  const { start: first, next: neighbours } = adjacencyOf(graph);
   const component = new Int32Array(graph.nodes.length).fill(-1);
   const sizes: number[] = [];
   for (let start = 0; start < graph.nodes.length; start += 1) {
@@ -205,7 +222,8 @@ export function componentsOf(graph: RailGraph): GraphComponents {
     while (queue.length > 0) {
       const node = queue.pop()!;
       size += 1;
-      for (const [next] of adjacency.get(node) ?? []) {
+      for (let e = first[node]!; e < first[node + 1]!; e += 1) {
+        const next = neighbours[e]!;
         if (component[next] !== -1) continue;
         component[next] = id;
         queue.push(next);
@@ -299,8 +317,9 @@ export function shortestPath(graph: RailGraph, from: number | number[], to: numb
       break;
     }
     if (distance > (distances.get(node) ?? Number.POSITIVE_INFINITY)) continue;
-    for (const [next, weight] of adjacency.get(node) ?? []) {
-      const candidate = distance + weight;
+    for (let e = adjacency.start[node]!; e < adjacency.start[node + 1]!; e += 1) {
+      const next = adjacency.next[e]!;
+      const candidate = distance + adjacency.weight[e]!;
       if (candidate < (distances.get(next) ?? Number.POSITIVE_INFINITY)) {
         distances.set(next, candidate);
         previous.set(next, node);

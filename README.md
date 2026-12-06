@@ -33,6 +33,8 @@ Decisions that are not obvious from the code are in [`DECISIONS.md`](./DECISIONS
 
 ## Quick start
 
+Needs Node 22+ (web app, data scripts) and Go 1.25+ (server).
+
 ```bash
 npm install
 cp .env.example .env      # PowerShell: Copy-Item .env.example .env
@@ -58,13 +60,13 @@ fixture trips are visible.
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Server + Vite dev server with HMR and `/api` + `/ws` proxy |
-| `npm run check` | Type-check, ESLint, Vitest (unit + server integration) and the web size budget |
+| `npm run check` | Type-check, ESLint, Vitest, `go vet` + `go test` (server integration) and the web size budget |
 | `npm run check:size` | Build the web bundle and fail if a JS/CSS file >500 KB gz or initial JS >700 KB gz |
 | `npm run test:e2e` | Playwright smoke tests on dedicated ports (3101/5174), desktop and mobile |
 | `npm run build:data` | `build:pmtiles` + `build:geometry`: PMTiles for rails/buildings and a warmed geometry cache in `data/` (not committed) |
 | `npm run perf` | Playwright perf run on the production build (port 3201), unthrottled + Fast 4G, writes `test-results/perf/`. `PERF_FIXTURE=1` uses the offline iRail fixture. See `docs/PERFORMANCE.md` |
-| `npm run build` | Build shared, server and the static web bundle |
-| `npm run start -w @belgiantrain/server` | Run the built server; it also serves `web/dist` |
+| `npm run build` | Build shared and the static web bundle |
+| `npm run server` | Run the Go server (`go -C server-go run .`); it also serves `web/dist` |
 | `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
 | `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json` | Build the OSM rail graph (and `rail-lines.geojson`), snapping iRail stations |
 | `npm run style:build` | Regenerate `web/public/style/belgian.light.json` and `belgian.dark.json` from the committed Liberty base and palettes |
@@ -83,10 +85,12 @@ api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in me
 
 - `shared/` — pure TypeScript: API types, service-day time maths (including >24:00 and DST),
   geometry, and the single `positionAt` interpolation used by server tests and the browser animation.
-- `server/` — Fastify. The iRail client (rate limit, User-Agent, 429 backoff), the feed scheduler
-  that turns liveboards and vehicle journeys into trips, the position engine, geometry (OSM graph →
-  straight fallback), compositions, REST and a WebSocket that sends a snapshot on connect and diffs
-  once per second.
+- `server-go/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
+  User-Agent, 429 backoff), the feed scheduler that turns liveboards and vehicle journeys into trips,
+  the position engine, geometry (OSM graph → straight fallback), compositions, REST and a WebSocket
+  that sends a snapshot on connect and diffs once per second. About 40 MB resident.
+- `scripts/` — offline data tools in TypeScript (rail graph, PMTiles, geometry precompute);
+  `scripts/lib/` holds the shared iRail and geometry code they need.
 - `web/` — Vite + MapLibre GL JS 6 + deck.gl 9 (interleaved). The browser only receives state
   changes; positions, trails and camera follow are animated locally at the display refresh rate.
 - `fixtures/` — `irail.json`, a hand-written offline iRail stand-in (5 stations, 6 trips, a delay and
@@ -337,7 +341,8 @@ The server serves `web/dist` itself when it exists, so one process and one port 
 
 ```bash
 npm run build
-PORT=3001 IRAIL_USER_AGENT="myapp/1.0 (https://example.org; me@example.org)" node server/dist/index.js
+go -C server-go build -o ../belgiantrain .
+PORT=3001 IRAIL_USER_AGENT="myapp/1.0 (https://example.org; me@example.org)" ./belgiantrain
 ```
 
 Docker (offline demo):
@@ -367,7 +372,7 @@ the generated data stays on the server. Copy it once from a machine that ran the
 mkdir -p data/cache
 scp dev:belgiantrain/data/{rail-graph.json,rail-lines.pmtiles,buildings.pmtiles} data/
 scp dev:belgiantrain/data/cache/geometry.bin data/cache/   # optional: skips re-routing
-sudo chown -R 1000:1000 data                               # the image runs as `node` (uid 1000)
+sudo chown -R 1000:1000 data                               # the image runs as uid 1000
 ```
 
 `compose.yml` in the repo root runs that image on `127.0.0.1:3001` with `./data` mounted and
@@ -426,9 +431,9 @@ This is a single-process, in-memory design chosen for a public map with a few hu
   scheduler (discovery, one request per step, persistence), predictions from reported delays,
   interpolation/bearing/speed cap, midnight/dwell, OSM parsing, graph snapping/shortest path/fallback,
   the persistent geometry cache, exclusive LOD thresholds, per-car placement, palette contrast.
-- Integration: real Fastify server on the offline iRail fixture — REST, WebSocket snapshot/diff,
-  per-trip geometry, stations with importance, train detail, and a mocked iRail composition server
-  (parsing, id mapping, token bucket/429, cache TTL, kill switch).
+- Integration (`server-go/server_test.go`): the Go server on the offline iRail fixture — REST,
+  WebSocket snapshot/diff, stations with importance, train detail, unit kinds, routing, the
+  geometry cache format.
 - E2E: Playwright desktop and mobile — map/style load, live count, filters, detail/follow,
   3D/2D and dark-mode toggles, Benelux bounds/min zoom, mobile sheet layout, and LOD screenshots at
   zoom 7.5/11/16 in `docs/screenshots/`.

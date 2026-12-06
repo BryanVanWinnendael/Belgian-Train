@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Port of server/src/index.ts: same boot order, same API, one process.
+
+type App struct {
+	mu       sync.Mutex // schedule, geometry, engine and feed state (Node's single thread)
+	cfg      *Config
+	clock    func() float64
+	schedule *Schedule
+	feed     *Feed
+	geometry *GeometryService
+	engine   *Engine
+	comps    *CompositionService
+	perf     *Perf
+	hub      *Hub
+}
+
+func loggers(level string) (info, warn func(string, ...any)) {
+	quiet := level == "warn" || level == "error" || level == "fatal" || level == "silent"
+	info = func(format string, args ...any) {
+		if !quiet {
+			log.Printf("INFO "+format, args...)
+		}
+	}
+	warn = func(format string, args ...any) {
+		if level != "error" && level != "fatal" && level != "silent" {
+			log.Printf("WARN "+format, args...)
+		}
+	}
+	return info, warn
+}
+
+func buildApp(cfg *Config) (*App, error) {
+	bootStart := time.Now()
+	perf := newPerf()
+	app := &App{cfg: cfg, clock: createClock(cfg, wallClock), schedule: newSchedule(), perf: perf}
+	info, warn := loggers(cfg.LogLevel)
+
+	// Fixture mode serves the same iRail JSON offline, without a rate limit.
+	client := &IrailClient{cfg: cfg, clock: app.clock, http: &http.Client{Timeout: 30 * time.Second}}
+	mode := "live"
+	if cfg.IRailFixture != "" {
+		fixture, err := loadFixture(cfg.IRailFixture)
+		if err != nil {
+			return nil, err
+		}
+		client.http.Transport = newFixtureTransport(fixture, app.clock)
+		mode = "fixture"
+	} else {
+		client.limiter = newTokenBucket(cfg.IRailMaxRps)
+	}
+	app.feed = newFeed(&app.mu, client, mode, app.clock, cfg.DataDir, mode == "live", app.schedule, info, warn)
+	started := time.Now()
+	if err := app.feed.loadStations(); err != nil {
+		return nil, err
+	}
+	perf.phase("stationsLoad", msSince(started))
+
+	started = time.Now()
+	app.geometry = newGeometryService(cfg, &app.mu, app.schedule, info, warn)
+	app.feed.geometry = app.geometry
+	perf.phase("geometryInit", msSince(started))
+	perf.phase("geometryCacheLoad", app.geometry.loadMs)
+	if mode == "fixture" {
+		started = time.Now()
+		if err := app.feed.warmUp(); err != nil {
+			return nil, err
+		}
+		perf.phase("fixtureWarmUp", msSince(started))
+	}
+	app.comps = newCompositionService(cfg, client, app.clock, info)
+	app.engine = newEngine(cfg, app.schedule, app.geometry, app.feed, app.comps)
+	started = time.Now()
+	app.mu.Lock()
+	app.engine.tick(app.clock())
+	app.mu.Unlock()
+	perf.phase("firstTick", msSince(started))
+	app.hub = newHub(app)
+	perf.phase("ready", msSince(bootStart))
+	return app, nil
+}
+
+// every runs fn on an interval until ctx ends.
+func every(ctx context.Context, d time.Duration, fn func()) {
+	go func() {
+		ticker := time.NewTicker(d)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				fn()
+			}
+		}
+	}()
+}
+
+func main() {
+	root := findRoot()
+	// Like process.loadEnvFile: variables already set in the environment win.
+	loadEnvFile(filepath.Join(root, ".env"))
+	cfg := loadConfig(root, os.LookupEnv)
+	app, err := buildApp(cfg)
+	if err != nil {
+		log.Fatalf("startup failed: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	app.hub.start(ctx)
+	app.feed.start()
+	app.comps.start()
+	every(ctx, 5*time.Minute, app.geometry.trySave)
+	every(ctx, 10*time.Second, func() {
+		app.mu.Lock()
+		trains := app.engine.snapshot(app.clock())
+		app.mu.Unlock()
+		app.comps.backgroundFill(trains, app.clock())
+	})
+
+	server := &http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		app.hub.closeAll()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}()
+	log.Printf("INFO server listening on http://0.0.0.0:%d", cfg.Port)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("listen: %v", err)
+	}
+	app.comps.stop()
+	app.feed.stop()
+	app.geometry.trySave()
+}

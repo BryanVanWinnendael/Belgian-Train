@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config.js';
-import { parseOsmXml, parseOverpassJson } from '../src/geometry/osm.js';
-import { bridgeGaps, graphFromWays, nearestNode, nodesWithin, shortestPath, type RailGraph } from '../src/geometry/railGraph.js';
-import { GeometryService } from '../src/geometry/service.js';
-import type { Trip } from '../src/irail/types.js';
+import { loadConfig } from '../lib/config.js';
+import { parseOsmXml, parseOverpassJson } from '../lib/geometry/osm.js';
+import { bridgeGaps, graphFromWays, nearestNode, nodesWithin, shortestPath, type RailGraph } from '../lib/geometry/railGraph.js';
+import { GeometryService } from '../lib/geometry/service.js';
+import type { Trip } from '../lib/irail/types.js';
 import { graphFixture, shortSchedule, tempDataDir } from './helpers.js';
 
 const osm = readFileSync('fixtures/rail.osm', 'utf8');

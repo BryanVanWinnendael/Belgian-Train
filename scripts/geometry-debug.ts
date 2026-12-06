@@ -7,8 +7,8 @@
  *   npm run geometry:debug -- BE.NMBS.008814001 BE.NMBS.008821006 --stations fixtures/irail.json
  */
 import { existsSync, writeFileSync } from 'node:fs';
-import { loadConfig } from '../server/src/config.js';
-import { GeometryService, type GeometryLevel } from '../server/src/geometry/service.js';
+import { loadConfig } from './lib/config.js';
+import { GeometryService, type GeometryLevel } from './lib/geometry/service.js';
 import { loadStations } from './irail-data.js';
 
 interface Args {

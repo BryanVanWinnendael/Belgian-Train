@@ -6,9 +6,9 @@
  * Usage: npm run build:geometry
  */
 import { existsSync, statSync } from 'node:fs';
-import { loadConfig } from '../server/src/config.js';
-import { geometryCachePath } from '../server/src/geometry/codec.js';
-import { GeometryService } from '../server/src/geometry/service.js';
+import { loadConfig } from './lib/config.js';
+import { geometryCachePath } from './lib/geometry/codec.js';
+import { GeometryService } from './lib/geometry/service.js';
 import { loadStations, savedTrips } from './irail-data.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');

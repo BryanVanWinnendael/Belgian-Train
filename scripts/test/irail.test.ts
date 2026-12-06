@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { serviceTimeToEpoch } from '@belgiantrain/shared';
-import { loadConfig } from '../src/config.js';
-import { IrailClient, RateLimitedError, type FetchLike } from '../src/irail/client.js';
-import { IrailFeed, tripFromVehicle } from '../src/irail/feed.js';
-import { fixtureFetch, loadFixture } from '../src/irail/fixture.js';
-import { TokenBucket } from '../src/irail/limiter.js';
-import { irailDate, parseLiveboard, parseVehicle } from '../src/irail/parse.js';
+import { loadConfig } from '../lib/config.js';
+import { IrailClient, RateLimitedError, type FetchLike } from '../lib/irail/client.js';
+import { IrailFeed, tripFromVehicle } from '../lib/irail/feed.js';
+import { fixtureFetch, loadFixture } from '../lib/irail/fixture.js';
+import { TokenBucket } from '../lib/irail/limiter.js';
+import { irailDate, parseLiveboard, parseVehicle } from '../lib/irail/parse.js';
 import { FIXTURE, tempDataDir } from './helpers.js';
 
 const NOW = serviceTimeToEpoch('2026-06-16', '08:15') * 1000;

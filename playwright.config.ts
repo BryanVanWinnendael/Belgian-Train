@@ -19,7 +19,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'npm run dev -w @belgiantrain/server',
+      command: 'go -C server-go run .',
       url: 'http://127.0.0.1:3101/api/health',
       timeout: 120_000,
       reuseExistingServer: false,

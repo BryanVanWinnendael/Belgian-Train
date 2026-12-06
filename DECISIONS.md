@@ -7,8 +7,12 @@ history before `bb898b6`).
 
 ## Project
 
-- **Monorepo with npm workspaces** (`shared/`, `server/`, `web/`). The position maths must be
-  importable by both server tests and the browser animation loop.
+- **Monorepo with npm workspaces** (`shared/`, `web/`) plus a Go server in `server-go/`. The
+  offline data scripts import the TypeScript iRail and geometry code in `scripts/lib/`.
+- **The server is Go** (was Node/Fastify until December 2026). Same HTTP and WebSocket API, so the
+  web app did not change; resident memory dropped from ~130 MB to ~40 MB, which matters on a small
+  arm64 host. One global mutex stands in for Node's single thread; HTTP calls to iRail run outside
+  it. Go has no event loop, so `perf.eventLoop` p99/max in `/api/health` stay 0.
 - **In-memory typed structures, no database.** A few thousand trips fit in a few MB; one process
   owns the state.
 - **No `any`**: strict TypeScript, `noUncheckedIndexedAccess`, and an ESLint rule enforcing it.
@@ -22,7 +26,7 @@ history before `bb898b6`).
   lists with per-stop delays and cancellations (`/v1/vehicle`) and compositions (`/v1/composition`).
   No licence agreement, API key or bulk download; the price is that there is no bulk timetable, so the
   server assembles one request at a time.
-- **One token bucket for the whole process** (`server/src/irail/limiter.ts`), shared by the feed and
+- **One token bucket for the whole process** (`TokenBucket` in `server-go/irail.go`), shared by the feed and
   the composition fetcher. `IRAIL_MAX_RPS` defaults to 2 and is clamped to 0.1–3 (iRail documents
   3 req/s per IP plus 5 burst); capacity is `min(5, ceil(rate × 2))`. A 429 blocks the bucket for
   `Retry-After`. The rate is the accuracy knob: it sets how stale delays get and how fast the network
@@ -39,7 +43,7 @@ history before `bb898b6`).
   arrival, cached per trip object (WeakMap). iRail already propagates delays.
 - **Persistence in live mode only.** `data/irail-stations.json` and `data/irail-trips.json` let a
   restart show trains at once; fixture mode never writes them, so tests stay hermetic.
-- **The offline fixture speaks the iRail API** (`fixtures/irail.json` + `server/src/irail/fixture.ts`).
+- **The offline fixture speaks the iRail API** (`fixtures/irail.json` + the fixture transport in `server-go/irail.go`).
   Tests, e2e and perf runs go through the same client, parser and feed code as production, with no
   limiter.
 - **Health reports iRail freshness** (`Health.irail`: rate, stations, trips, oldest running data,
@@ -50,7 +54,7 @@ history before `bb898b6`).
 
 - **The production server also serves the built SPA.** One process and one port; unknown non-API
   GETs fall back to `index.html`. In development Vite serves the bundle and proxies `/api` and `/ws`.
-- **`.env` is loaded by the server CLI only** (`index.js` entry point, not `buildServer`), so tests
+- **`.env` is loaded by the server CLI only** (`main`, not `buildApp`), so tests
   pass explicit environments and never read a developer's local `.env`.
 - **Tick prefilter.** The engine skips trips whose first departure or last arrival is outside a window
   (`MAX_DELAY_SEC` 6 h late, `MAX_EARLY_SEC` 1 h early); the train count is identical without it.
@@ -63,14 +67,14 @@ history before `bb898b6`).
   integers, because doubles gzip badly.
 - **WebSocket hardening.**
   - Ping/pong terminates half-open connections after a missed heartbeat.
-  - A client with more than 1 MB buffered is skipped for that tick and gets a snapshot next, because
-    it also missed dictionary entries.
+  - A client whose send queue (8 messages) is full is skipped for that tick and gets a snapshot
+    next, because it also missed dictionary entries.
   - Inbound payloads are capped at 4 KiB; viewport messages are validated and throttled to 1/s.
   - The dictionary is rebuilt past 50,000 entries and every client is resynced.
   - The snapshot is built and gzip-measured once per tick and shared by reconnecting sockets; clients
     reconnect after 1–5 s with jitter.
-- **Compression.** `@fastify/compress` (brotli quality 4 or gzip, threshold 1 KB) for JSON; PMTiles
-  range responses stay raw (tested).
+- **Compression.** gzip (fastest level, threshold 1 KB) for JSON; static assets use the precompressed
+  `.br`/`.gz` files from the web build; PMTiles range responses stay raw.
 - **Large GeoJSON is served as PMTiles.** `scripts/pmtiles.ts` builds PMTiles v3 in Node with
   geojson-vt + vt-pbf (no tippecanoe), keeping only the properties the style reads. The raw GeoJSON
   endpoints refuse files over 2 MB / 5 MB.

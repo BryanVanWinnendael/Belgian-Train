@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config.js';
-import { parseOsmXml } from '../src/geometry/osm.js';
-import { GeometryService } from '../src/geometry/service.js';
+import { loadConfig } from '../lib/config.js';
+import { parseOsmXml } from '../lib/geometry/osm.js';
+import { GeometryService } from '../lib/geometry/service.js';
 import { graphFixture, shortSchedule, tempDataDir } from './helpers.js';
 
 function pointToSegmentM(p: { lat: number; lon: number }, a: [number, number], b: [number, number]): number {

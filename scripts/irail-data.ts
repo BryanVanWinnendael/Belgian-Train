@@ -2,10 +2,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Station } from '@belgiantrain/shared';
-import type { Config } from '../server/src/config.js';
-import { IrailClient } from '../server/src/irail/client.js';
-import { IrailFeed } from '../server/src/irail/feed.js';
-import type { Schedule, Trip } from '../server/src/irail/types.js';
+import type { Config } from './lib/config.js';
+import { IrailClient } from './lib/irail/client.js';
+import { IrailFeed } from './lib/irail/feed.js';
+import type { Schedule, Trip } from './lib/irail/types.js';
 
 /**
  * `file` may be data/irail-stations.json or an iRail fixture (both have `stations`).

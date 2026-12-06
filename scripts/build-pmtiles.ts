@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadConfig } from '../server/src/config.js';
+import { loadConfig } from './lib/config.js';
 import { buildPmtiles, type BuildOptions } from './pmtiles.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');

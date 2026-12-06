@@ -13,10 +13,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
-import { loadConfig } from '../server/src/config.js';
-import { geometryCachePath } from '../server/src/geometry/codec.js';
-import { isRoutableRail, parseOsmXml, parseOverpassJson } from '../server/src/geometry/osm.js';
-import { bridgeGaps, graphFromWays, nearestNode, type RailGraph } from '../server/src/geometry/railGraph.js';
+import { loadConfig } from './lib/config.js';
+import { geometryCachePath } from './lib/geometry/codec.js';
+import { isRoutableRail, parseOsmXml, parseOverpassJson } from './lib/geometry/osm.js';
+import { bridgeGaps, graphFromWays, nearestNode, type RailGraph } from './lib/geometry/railGraph.js';
 import { loadStations } from './irail-data.js';
 
 interface Args {
