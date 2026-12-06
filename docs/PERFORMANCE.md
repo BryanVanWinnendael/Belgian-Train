@@ -85,8 +85,7 @@ Go server, live iRail data, no visitors (`GODEBUG=gctrace=1`, process private by
 | Node/Fastify (before the Go port) | — | ~130 MB |
 | Go, `GOGC=100`, rail graph kept | ~31 MB | ~83 MB |
 | Go, `GOGC=25`, rail graph kept | ~30 MB (GC goal 37 MB) | ~60 MB |
-
-Unloading the rail graph after 10 idle minutes is not measured yet.
+| Go, `GOGC=25`, rail graph unloaded after 10 min unused | ~15 MB (GC goal 20 MB) | ~43 MB |
 
 Why each change was made: `DECISIONS.md` → Server → "Memory is tuned for an idle public map".
 

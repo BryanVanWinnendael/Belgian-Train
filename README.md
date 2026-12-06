@@ -89,8 +89,8 @@ api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in me
 - `server/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
   User-Agent, 429 backoff), the feed scheduler that turns liveboards and vehicle journeys into trips,
   the position engine, geometry (OSM graph → straight fallback), compositions, REST and a WebSocket
-  that sends a snapshot on connect and diffs once per second. About 60 MB resident on live data
-  (numbers in `docs/PERFORMANCE.md`).
+  that sends a snapshot on connect and diffs once per second. About 60 MB resident on live data,
+  ~43 MB once the rail graph is unloaded (numbers in `docs/PERFORMANCE.md`).
 - `scripts/` — offline data tools in TypeScript (rail graph, PMTiles, geometry precompute);
   `scripts/lib/` holds the shared iRail and geometry code they need.
 - `web/` — Vite + MapLibre GL JS 6 + deck.gl 9 (interleaved). The browser only receives state
