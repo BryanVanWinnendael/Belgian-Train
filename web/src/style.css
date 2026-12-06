@@ -7,7 +7,7 @@
   --line: rgba(28, 32, 36, 0.1);
   --text: #2b2f33;
   --muted: #6b7178;
-  --accent: #2f6fd0;
+  --accent: #006ab3; /* NMBS/SNCB blue */
   --ok: #2e8b57;
   --warn: #c8891a;
   --bad: #c0392b;
@@ -16,13 +16,14 @@
 
 body.dark {
   color-scheme: dark;
-  --bg: #141a20;
-  --panel: #20262d;
-  --panel-soft: rgba(32, 38, 45, 0.92);
+  --bg: #0c0b0a;
+  --panel: #1a1816;
+  --panel-soft: rgba(26, 24, 22, 0.92);
   --line: rgba(255, 255, 255, 0.12);
-  --text: #e8edf3;
-  --muted: #9aa3ad;
-  --accent: #67a4ff;
+  --text: #ecebe8;
+  --muted: #a19d97;
+  /* NMBS blue, lightened so it stays readable on the near-black background. */
+  --accent: #2b8fd9;
   --ok: #7ee3a8;
   --warn: #ffc44d;
   --bad: #ff6b6b;
@@ -82,6 +83,11 @@ body {
   border-radius: 999px;
   background: var(--panel);
   box-shadow: var(--shadow);
+}
+
+body.dark .icon-moon,
+body:not(.dark) .icon-sun {
+  display: none;
 }
 
 .count-icon {

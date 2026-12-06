@@ -170,7 +170,7 @@ attribution is the compact “i” bottom-right; the data attribution is in the 
   the train composition, and a note when the route is an approximate straight line.
 - **Follow** keeps the camera on the selected train; dragging the map turns follow off.
 - **Layers** toggles stations, rail lines, train labels, 3D buildings, the selected route highlight,
-  the OpenRailwayMap overlay (off by default) and **Street & place names**. Turning names off hides
+  the OpenRailwayMap overlay (off by default) and **Street & place names** (off by default). Turning names off hides
   road, POI, water, town and village labels and keeps cities, countries and station names. Text baked
   into the OpenRailwayMap tiles stays visible.
 

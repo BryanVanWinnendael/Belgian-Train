@@ -132,7 +132,10 @@ history before `bb898b6`).
   reviewable in git. `npm run style:build` must be re-run after palette changes.
 - **Dark mode swaps the whole style with `setStyle`.** The custom layers, the OpenRailwayMap overlay
   and the label choice are reapplied on `style.load`. The choice is stored in `localStorage`;
-  otherwise it follows `prefers-color-scheme`.
+  otherwise it follows `prefers-color-scheme`. Dark uses a near-black `#0c0b0a` background; the
+  accent is NMBS blue `#006ab3` (a lighter `#2b8fd9` in dark mode for contrast). The toggle shows a
+  moon in light mode and a sun in dark mode. Our own 3D building layers take `buildingTop` from the
+  active palette.
 - **The app owns the rail layer.** Liberty's rail layers (`source-layer` `transportation`, id
   containing "rail") are hidden; the app's own rail lines and the OpenRailwayMap overlay are not
   touched.
@@ -140,7 +143,7 @@ history before `bb898b6`).
   (`tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`, 256 px, attribution through the source). Its
   public tile server is not meant for heavy production traffic, and the text baked into its tiles
   cannot be hidden.
-- **"Street & place names" toggle** hides basemap labels except `label_city`, `label_city_capital`
+- **"Street & place names" toggle, off by default,** hides basemap labels except `label_city`, `label_city_capital`
   and `label_country_*`; station labels come from a GeoJSON source and stay.
 - **3D buildings follow only the layer toggle.** Their layer `minzoom` (13–14) keeps them off at
   country zoom. The custom height tileset wins; the basemap's extrusions are the fallback.
@@ -162,8 +165,12 @@ history before `bb898b6`).
   `/api/trips/:id/geometry` is immutable and cached for a day.
 - **Cars are procedural 3D meshes** (`web/src/trainMesh.ts`): coach, cab car and locomotive, built
   in code with baked vertex shades (windows, roof, underframe) that multiply the line colour. No glTF
-  files or loader, so the bundle barely grows; one `SimpleMeshLayer` per shape, and a rear cab is
+  files or loader, so the bundle barely grows; one mesh layer per shape, and a rear cab is
   the front cab turned 180°.
+- **Cars use `IndexedMeshLayer`, not plain `SimpleMeshLayer`.** deck layers whose shader reads
+  `gl_InstanceID` for picking (SimpleMesh, Scatterplot, Column) draw nothing in Helium (Chromium 148
+  ANGLE) and Zen. The subclass feeds an `instanceIndexes` attribute to
+  `picking_getPickingColorFromIndex`, as PathLayer does with `rowIndexes`.
 - **Car placement is per unit.** Every car is centred behind the head using real unit lengths minus a
   0.4 m gap, following the curved trip polyline; rear cars clamp to the trip start. `MAX_CAR_TRAINS`
   caps the instance count at street zoom.

@@ -68,7 +68,8 @@ app.innerHTML = `
     </button>
     <button id="dimension" class="control text-control" type="button" aria-label="Toggle 2D or 3D">3D</button>
     <button id="dark-mode" class="control" type="button" aria-label="Toggle dark mode" aria-pressed="false">
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
     </button>
     <div class="control-wrap">
       <button id="layers" class="control" type="button" aria-label="Map layers" aria-expanded="false">
@@ -81,7 +82,7 @@ app.innerHTML = `
         <label><input type="checkbox" data-layer="buildings" checked /> 3D buildings</label>
         <label><input type="checkbox" data-layer="trails" /> Highlight route</label>
         <label><input type="checkbox" data-layer="orm" /> OpenRailwayMap</label>
-        <label><input type="checkbox" data-layer="basemap-labels" checked /> Street &amp; place names</label>
+        <label><input type="checkbox" data-layer="basemap-labels" /> Street &amp; place names</label>
       </div>
     </div>
     <button id="locate" class="control" type="button" aria-label="Locate me">
@@ -178,7 +179,7 @@ let knownCategories = '';
 let lastListHtml = '';
 let buildingsEnabled = true;
 let ormEnabled = false;
-let basemapLabels = true;
+let basemapLabels = false;
 let viewportTimer: number | null = null;
 let decoder = new TrainDecoder();
 const detailCache = new Map<string, TrainDetail>();

@@ -4,6 +4,12 @@ import { Map as MapLibreMap, AttributionControl, Popup } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { GeoPoint } from '@belgiantrain/shared';
+import { darkPalette } from './style/palette.dark.js';
+import { lightPalette } from './style/palette.light.js';
+
+/** Our own building layers follow the palette; the body class flips before the style swap. */
+const buildingColor = (): string =>
+  (document.body.classList.contains('dark') ? darkPalette : lightPalette).buildingTop;
 
 // MapLibre v6 builds its worker URL at runtime from import.meta.url, which Vite cannot see,
 // so a production build ships without the worker and the map never loads. Emit it as an
@@ -137,9 +143,9 @@ function setupStyle(map: MapLibreMap, options: MapOptions): void {
   }
 
   map.setSky({
-    'sky-color': options.dark ? '#0a1224' : '#dceaf5',
-    'horizon-color': options.dark ? '#1d3a5f' : '#eaf3fa',
-    'fog-color': options.dark ? '#0a1224' : '#eef4f8',
+    'sky-color': options.dark ? '#0c0b0a' : '#dceaf5',
+    'horizon-color': options.dark ? '#1a1816' : '#eaf3fa',
+    'fog-color': options.dark ? '#0c0b0a' : '#eef4f8',
     'sky-horizon-blend': 0.6,
     'horizon-fog-blend': 0.7,
     'fog-ground-blend': 0.8,
@@ -219,7 +225,7 @@ function addBuildings(map: MapLibreMap): void {
       'source-layer': 'building',
       minzoom: 14,
       paint: {
-        'fill-extrusion-color': '#f6d9a2',
+        'fill-extrusion-color': buildingColor(),
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], 8],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
         'fill-extrusion-opacity': 0.9,
@@ -416,7 +422,7 @@ export function addBuildingLayer(
         'source-layer': 'buildings',
         minzoom: 13,
         paint: {
-          'fill-extrusion-color': '#f6d9a2',
+          'fill-extrusion-color': buildingColor(),
           'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
           'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
           'fill-extrusion-opacity': 0.9,
