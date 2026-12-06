@@ -35,9 +35,19 @@ export interface TrainSegment {
   lengthM: number;
 }
 
+/** Body shape of one unit: locomotive, cab car with its nose towards the head/tail, or coach. */
+export type UnitKind = 'loco' | 'cabFront' | 'cabRear' | 'coach';
+
+/** Kinds for a train whose unit types are unknown: a cab at each end, coaches between. */
+export function endCabKinds(count: number): UnitKind[] {
+  return Array.from({ length: count }, (_, i) => (i === 0 ? 'cabFront' : i === count - 1 ? 'cabRear' : 'coach'));
+}
+
 export interface CompositionSummary {
   /** Length of each unit in metres, in the order returned by iRail. */
   units: number[];
+  /** Shape of each unit, aligned with `units`. Missing: cabs at both ends. */
+  kinds?: UnitKind[];
   /** iRail source ("IDA", "ITR", …) or "estimated". */
   source: string;
   carCount: number;

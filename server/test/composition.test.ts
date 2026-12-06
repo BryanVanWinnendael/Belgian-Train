@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TrainView } from '@belgiantrain/shared';
 import { loadConfig } from '../src/config.js';
 import { IRAIL_MAX_RPS, TokenBucket } from '../src/irail/limiter.js';
-import { irailTrainId, parseComposition } from '../src/composition/parse.js';
+import { irailTrainId, parseComposition, unitKinds } from '../src/composition/parse.js';
 import { CompositionService } from '../src/composition/service.js';
 
 const FIXTURE = {
@@ -89,8 +89,52 @@ describe('iRail composition parsing', () => {
     const units = (missing.composition.segments.segment[0]!.composition.units as { unit: Array<Record<string, unknown>> });
     delete units.unit[1]!.lengthInMeter;
     const parsed = parseComposition(missing, 24);
-    expect(parsed!.units[1]!.lengthM).toBe(24);
-    expect(parsed!.totalLengthM).toBe(76);
+    // Known material family → typical length; unknown family → the default.
+    expect(parsed!.units[1]!.lengthM).toBe(27.1);
+    const unknown = structuredClone(missing);
+    const unknownUnits = unknown.composition.segments.segment[0]!.composition.units as { unit: Array<Record<string, unknown>> };
+    unknownUnits.unit[1]!.materialType = { parent_type: 'XYZ' };
+    expect(parseComposition(unknown, 24)!.units[1]!.lengthM).toBe(24);
+  });
+
+  it('treats lengthInMeter "0" as unknown and derives unit kinds (live IC1835 shape)', () => {
+    const unit = (parent: string, sub: string) => ({ lengthInMeter: '0', materialType: { parent_type: parent, sub_type: sub } });
+    const live = structuredClone(FIXTURE);
+    live.composition.segments.segment[0]!.composition.units = {
+      number: '5',
+      unit: [unit('M6', 'BXCT'), unit('M6', 'BU'), unit('M6', 'AU'), unit('M6', 'BU'), unit('HLE18', '')],
+    } as never;
+    const parsed = parseComposition(live)!;
+    expect(parsed.units.map((u) => u.lengthM)).toEqual([26.8, 26.8, 26.8, 26.8, 19]);
+    expect(unitKinds(parsed.units)).toEqual(['cabFront', 'coach', 'coach', 'coach', 'loco']);
+  });
+
+  const units = (parentType: string, subTypes: string[]) =>
+    subTypes.map((subType) => ({
+      lengthM: 27,
+      parentType,
+      subType,
+      tractionType: '',
+      tractionPosition: null,
+      materialNumber: '',
+      materialSubTypeName: '',
+    }));
+
+  it('puts cabs at both ends of every coupled multiple-unit set, listed in either direction', () => {
+    // Live shapes: IC3419 (c,b,a,a,b,c), IC2317 (c,b,a,a,b,c,c,b,a), IC3240 (c,b,a).
+    const ends = ['cabFront', 'coach', 'cabRear'];
+    expect(unitKinds(units('AM08M', ['c', 'b', 'a', 'a', 'b', 'c']))).toEqual([...ends, ...ends]);
+    expect(unitKinds(units('AM80M', ['c', 'b', 'a', 'a', 'b', 'c', 'c', 'b', 'a']))).toEqual([...ends, ...ends, ...ends]);
+    expect(unitKinds(units('AM08M', ['a', 'b', 'c', 'a', 'b', 'c']))).toEqual([...ends, ...ends]);
+    expect(unitKinds(units('AM62', ['a', 'b', 'b', 'a']))).toEqual(['cabFront', 'cabRear', 'cabFront', 'cabRear']);
+    expect(unitKinds(units('AM08M', ['', '', '']))).toEqual(ends);
+    expect(unitKinds(units('', ['a', 'b', 'c', 'a']))).toEqual(['cabFront', 'coach', 'coach', 'cabRear']);
+  });
+
+  it('points control-car noses outward when two hauled rakes couple cab to cab', () => {
+    // Live IC1541: two M7 rakes, BDXH and BXH meet in the middle.
+    const m7 = units('M7', ['BMX', 'BDH', 'ABUH', 'BDXH', 'BXH', 'ABUH', 'BUH', 'BMX']);
+    expect(unitKinds(m7)).toEqual(['cabFront', 'coach', 'coach', 'cabRear', 'cabFront', 'coach', 'coach', 'cabRear']);
   });
 
   it('maps train labels to iRail ids and rejects nonsense', () => {

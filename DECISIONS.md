@@ -160,6 +160,10 @@ history before `bb898b6`).
   `s1Meters`, `tripId`) and the browser runs the shared `positionAt` with a clock offset from
   `serverNowMs`. No per-frame position messages and no drift between server and client.
   `/api/trips/:id/geometry` is immutable and cached for a day.
+- **Cars are procedural 3D meshes** (`web/src/trainMesh.ts`): coach, cab car and locomotive, built
+  in code with baked vertex shades (windows, roof, underframe) that multiply the line colour. No glTF
+  files or loader, so the bundle barely grows; one `SimpleMeshLayer` per shape, and a rear cab is
+  the front cab turned 180°.
 - **Car placement is per unit.** Every car is centred behind the head using real unit lengths minus a
   0.4 m gap, following the curved trip polyline; rear cars clamp to the trip start. `MAX_CAR_TRAINS`
   caps the instance count at street zoom.
@@ -183,6 +187,14 @@ history before `bb898b6`).
   `(mapped id, service date)`. Only viewports at `COMPOSITION_FETCH_MIN_ZOOM` are prioritised,
   in-flight requests are deduped, and `COMPOSITION_ENABLED=false` is the kill switch. Multi-segment
   responses are parsed but the first segment is drawn; the count is surfaced.
+- **Unit lengths and shapes come from the material type.** iRail often sends `lengthInMeter: "0"`,
+  which made real trains 0 m long and never drawn as cars; zero or missing lengths now use a typical
+  length per family (HLE 19 m, M6 26.8 m, AM08 27.1 m, …, else the default). `unitKinds` marks
+  locomotives (`HL*`), cabs at both ends of each multiple-unit set and coaches. iRail lists a set's
+  cars as `a,b,c` or `c,b,a`, so a set (AM/AR/MR) is a run whose letters step by one in a single
+  direction. Hauled control cars (`X` in the sub type) point their nose at the neighbour that ends
+  the rake, so two M7 rakes coupled cab-to-cab get facing noses. Cached entries without kinds are
+  dropped on restore.
 - **Fallback is a documented guess.** `config/composition-defaults.json` is placeholder data, labelled
   `estimated` in the UI; `scripts/composition-stats.ts` replaces the guesses with observed medians.
 - **Train ids are mapped, not assumed.** `IC 3033` → `IC3033`, with `BE.NMBS.` stripped (unit-tested).

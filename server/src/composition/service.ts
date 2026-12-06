@@ -1,11 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CompositionSummary, TrainView } from '@belgiantrain/shared';
+import { endCabKinds, type CompositionSummary, type TrainView } from '@belgiantrain/shared';
 import type { Config } from '../config.js';
 import { IrailClient } from '../irail/client.js';
 import { irailDate } from '../irail/parse.js';
-import { irailTrainId, parseComposition, type ParsedComposition } from './parse.js';
+import { irailTrainId, parseComposition, unitKinds, type ParsedComposition } from './parse.js';
 
 interface CacheEntry {
   expiresAt: number;
@@ -49,6 +49,7 @@ function toSummary(parsed: ParsedComposition): CompositionSummary {
   ];
   return {
     units: parsed.units.map((unit) => unit.lengthM),
+    kinds: unitKinds(parsed.units),
     source: parsed.source || 'irail',
     carCount: parsed.units.length,
     totalLengthM: Math.round(parsed.totalLengthM * 10) / 10,
@@ -97,13 +98,14 @@ export class CompositionService {
   }
 
   estimate(category: string): CompositionSummary {
-    const count = this.defaults.categories[category] ?? this.defaults.categories.default ?? 3;
+    const count = Math.max(1, Math.round(this.defaults.categories[category] ?? this.defaults.categories.default ?? 3));
     const length = this.defaults.unitLengthM;
     return {
-      units: Array.from({ length: Math.max(1, Math.round(count)) }, () => length),
+      units: Array.from({ length: count }, () => length),
+      kinds: endCabKinds(count),
       source: 'estimated',
-      carCount: Math.max(1, Math.round(count)),
-      totalLengthM: length * Math.max(1, Math.round(count)),
+      carCount: count,
+      totalLengthM: length * count,
       segments: 1,
     };
   }
@@ -216,6 +218,8 @@ export class CompositionService {
     try {
       const rows = JSON.parse(readFileSync(this.cacheFile, 'utf8')) as Array<{ key: string } & CacheEntry>;
       for (const row of rows) {
+        // Entries cached before unit kinds existed may carry 0 m lengths; refetch those.
+        if (row?.summary && !row.summary.kinds) continue;
         if (row && typeof row.key === 'string') this.cache.set(row.key, row);
       }
     } catch {

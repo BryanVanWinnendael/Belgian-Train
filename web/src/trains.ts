@@ -2,11 +2,11 @@ import { PathLayer, TextLayer } from '@deck.gl/layers';
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
-import { CubeGeometry } from '@luma.gl/engine';
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent } from 'maplibre-gl';
 import {
   DOT_MAX_ZOOM,
   carPlacements,
+  endCabKinds,
   headDistanceAt,
   lodFor,
   pointAtDistance,
@@ -19,6 +19,7 @@ import {
 } from '@belgiantrain/shared';
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
+import { TRAIN_MESHES } from './trainMesh.js';
 import type { TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
@@ -54,6 +55,7 @@ interface Pose {
 interface CarDatum {
   id: string;
   trainId: string;
+  mesh: keyof typeof TRAIN_MESHES;
   position: Position;
   orientation: [number, number, number];
   scale: [number, number, number];
@@ -125,7 +127,6 @@ export class LiveTrains {
   /** Trip id → epoch ms before which a failed geometry fetch is not retried. */
   private readonly failedTrips = new Map<string, number>();
   private readonly frameData = new Map<string, FrameTrain>();
-  private readonly carMesh = new CubeGeometry();
   private readonly options: LiveOptions;
   private overlay: MapLibreOverlay | null = null;
   private clockOffsetMs = 0;
@@ -507,18 +508,21 @@ export class LiveTrains {
       carTrains += 1;
       const composition = frame.train.composition;
       const lengths = composition?.units?.length ? composition.units : [frame.lengthM];
+      const kinds = composition?.kinds?.length === lengths.length ? composition.kinds : endCabKinds(lengths.length);
       const placements = carPlacements(frame.trip, frame.head, lengths);
-      // Headlights: the lead unit is slightly brighter than the rest.
       const carColor: Rgba = [frame.rgb[0], frame.rgb[1], frame.rgb[2], Math.round(255 * frame.carsOpacity * (frame.estimated ? 0.82 : 1))];
       placements.forEach((placement, index) => {
+        const kind = kinds[index] ?? 'coach';
         const datum: CarDatum = {
           id: `${frame.id}-${index}`,
           trainId: frame.id,
+          mesh: kind === 'cabFront' || kind === 'cabRear' ? 'cab' : kind,
           position: [placement.position.lon, placement.position.lat, this.options.carHeightM / 2 + 0.2],
-          orientation: [0, 90 - placement.bearing, 0],
-          // luma's cube spans -1..1, so each axis scale is half the real dimension.
+          // Meshes point along +x; a rear cab is the same mesh turned around.
+          orientation: [0, 90 - placement.bearing + (kind === 'cabRear' ? 180 : 0), 0],
+          // The meshes span -1..1, so each axis scale is half the real dimension.
           scale: [placement.lengthM / 2, this.options.carWidthM / 2, this.options.carHeightM / 2],
-          color: index === 0 ? carColor : [Math.max(0, carColor[0] - 7), Math.max(0, carColor[1] - 7), Math.max(0, carColor[2] - 7), carColor[3]],
+          color: carColor,
           opacity: frame.carsOpacity,
           label: frame.label,
           middle: [frame.middle.lon, frame.middle.lat, this.options.carHeightM + 14],
@@ -562,23 +566,26 @@ export class LiveTrains {
         opacity: 0.8,
         parameters: { depthCompare: 'always' },
       }),
-      new SimpleMeshLayer<CarDatum>({
-        id: 'train-cars',
-        data: carData,
-        mesh: this.carMesh,
-        getPosition: (datum) => datum.position,
-        getOrientation: (datum) => datum.orientation,
-        getScale: (datum) => datum.scale,
-        getColor: (datum) => datum.color,
-        pickable: true,
-        onClick: (info: PickingInfo) => {
-          this.pick((info.object as CarDatum | undefined)?.trainId ?? null);
-          return true;
-        },
-        onHover: (info: PickingInfo) => {
-          this.options.onTrainHover?.((info.object as CarDatum | undefined)?.trainId ?? null);
-        },
-      }),
+      ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
+        (mesh) =>
+          new SimpleMeshLayer<CarDatum>({
+            id: `train-cars-${mesh}`,
+            data: carData.filter((datum) => datum.mesh === mesh),
+            mesh: TRAIN_MESHES[mesh],
+            getPosition: (datum) => datum.position,
+            getOrientation: (datum) => datum.orientation,
+            getScale: (datum) => datum.scale,
+            getColor: (datum) => datum.color,
+            pickable: true,
+            onClick: (info: PickingInfo) => {
+              this.pick((info.object as CarDatum | undefined)?.trainId ?? null);
+              return true;
+            },
+            onHover: (info: PickingInfo) => {
+              this.options.onTrainHover?.((info.object as CarDatum | undefined)?.trainId ?? null);
+            },
+          }),
+      ),
       new TextLayer<FrameTrain>({
         id: 'train-pills',
         data: pills,
