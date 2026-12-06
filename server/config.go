@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Port of server/src/config.ts. Same variables, same defaults.
+// Same variables and defaults as scripts/lib/config.ts.
 
 const (
 	iRailMaxRPS = 3.0
@@ -67,7 +67,7 @@ func parseNum(value string) (float64, bool) {
 }
 
 // findRoot walks up from the working directory to the repo root (the folder with config/),
-// so the binary works from the repo root, from server-go/ and from /app in Docker.
+// so the binary works from the repo root, from server/ and from /app in Docker.
 func findRoot() string {
 	dir, _ := os.Getwd()
 	for d := dir; ; d = filepath.Dir(d) {

@@ -1,4 +1,4 @@
-module belgiantrain/server-go
+module belgiantrain/server
 
 go 1.25.0
 

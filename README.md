@@ -66,7 +66,7 @@ fixture trips are visible.
 | `npm run build:data` | `build:pmtiles` + `build:geometry`: PMTiles for rails/buildings and a warmed geometry cache in `data/` (not committed) |
 | `npm run perf` | Playwright perf run on the production build (port 3201), unthrottled + Fast 4G, writes `test-results/perf/`. `PERF_FIXTURE=1` uses the offline iRail fixture. See `docs/PERFORMANCE.md` |
 | `npm run build` | Build shared and the static web bundle |
-| `npm run server` | Run the Go server (`go -C server-go run .`); it also serves `web/dist` |
+| `npm run server` | Run the Go server (`go -C server run .`); it also serves `web/dist` |
 | `npm run load-test -- 50 8` | 50 WebSocket clients for 8 s, reports snapshot latency and throughput |
 | `npm run rail-graph -- --in data/rail-belgium.json --out data/rail-graph.json` | Build the OSM rail graph (and `rail-lines.geojson`), snapping iRail stations |
 | `npm run style:build` | Regenerate `web/public/style/belgian.light.json` and `belgian.dark.json` from the committed Liberty base and palettes |
@@ -85,7 +85,7 @@ api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in me
 
 - `shared/` — pure TypeScript: API types, service-day time maths (including >24:00 and DST),
   geometry, and the single `positionAt` interpolation used by server tests and the browser animation.
-- `server-go/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
+- `server/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
   User-Agent, 429 backoff), the feed scheduler that turns liveboards and vehicle journeys into trips,
   the position engine, geometry (OSM graph → straight fallback), compositions, REST and a WebSocket
   that sends a snapshot on connect and diffs once per second. About 40 MB resident.
@@ -341,7 +341,7 @@ The server serves `web/dist` itself when it exists, so one process and one port 
 
 ```bash
 npm run build
-go -C server-go build -o ../belgiantrain .
+go -C server build -o ../belgiantrain .
 PORT=3001 IRAIL_USER_AGENT="myapp/1.0 (https://example.org; me@example.org)" ./belgiantrain
 ```
 
@@ -431,7 +431,7 @@ This is a single-process, in-memory design chosen for a public map with a few hu
   scheduler (discovery, one request per step, persistence), predictions from reported delays,
   interpolation/bearing/speed cap, midnight/dwell, OSM parsing, graph snapping/shortest path/fallback,
   the persistent geometry cache, exclusive LOD thresholds, per-car placement, palette contrast.
-- Integration (`server-go/server_test.go`): the Go server on the offline iRail fixture — REST,
+- Integration (`server/server_test.go`): the Go server on the offline iRail fixture — REST,
   WebSocket snapshot/diff, stations with importance, train detail, unit kinds, routing, the
   geometry cache format.
 - E2E: Playwright desktop and mobile — map/style load, live count, filters, detail/follow,

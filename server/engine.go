@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Port of server/src/engine/engine.ts and shared/src/position.ts. Expects app.mu to be held.
+// Position engine; mirrors shared/src/position.ts. Expects app.mu to be held.
 
 type TrainSegment struct {
 	FromStopID  string  `json:"fromStopId"`
@@ -218,7 +218,7 @@ func (e *Engine) snapshot(nowMs float64) []*TrainView {
 	return views
 }
 
-func (e *Engine) activeCount() int        { return len(e.lastTrains) }
+func (e *Engine) activeCount() int      { return len(e.lastTrains) }
 func (e *Engine) current() []*TrainView { return e.lastTrains }
 
 func stopIndex(t *Trip, stopID string) int {

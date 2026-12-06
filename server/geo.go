@@ -9,7 +9,7 @@ import (
 	_ "time/tzdata" // the runtime image has no zoneinfo
 )
 
-// Port of shared/src/time.ts and shared/src/geo.ts.
+// Mirrors shared/src/time.ts and shared/src/geo.ts.
 
 var brussels = func() *time.Location {
 	loc, err := time.LoadLocation("Europe/Brussels")

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// Port of server/src/geometry/codec.ts: data/cache/geometry.bin is shared with the TS server.
+// Same format as scripts/lib/geometry/codec.ts: data/cache/geometry.bin is written by the data scripts too.
 
 const (
 	cacheMagic   = 0x42544731 // "BTG1"

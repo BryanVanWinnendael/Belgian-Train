@@ -8,7 +8,7 @@ import (
 	"sort"
 )
 
-// Port of server/src/geometry/railGraph.ts. Nodes are flat lat/lon arrays and the adjacency
+// Mirrors scripts/lib/geometry/railGraph.ts. Nodes are flat lat/lon arrays and the adjacency
 // is CSR (node i's neighbours are next/weight[start[i]:start[i+1]]), so the Belgian graph
 // stays a few MB instead of a slice per node.
 

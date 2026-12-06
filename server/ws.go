@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Port of server/src/api/ws.ts and the encoder half of shared/src/ws.ts.
+// WebSocket hub; the encoder half of shared/src/ws.ts.
 // Lock order: hub.mu → app.mu → comps.mu.
 
 const (

@@ -13,9 +13,9 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS server
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
-COPY server-go/go.mod server-go/go.sum ./
+COPY server/go.mod server/go.sum ./
 RUN go mod download
-COPY server-go/ ./
+COPY server/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /belgiantrain .
 
 FROM alpine:3.22

@@ -25,7 +25,7 @@ export default defineConfig({
     launchOptions: { args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=default'] },
   },
   webServer: {
-    command: 'npm run build -w @belgiantrain/web && go -C server-go run .',
+    command: 'npm run build -w @belgiantrain/web && go -C server run .',
     url: 'http://127.0.0.1:3201/api/health',
     timeout: 240_000,
     reuseExistingServer: false,

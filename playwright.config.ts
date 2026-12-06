@@ -19,7 +19,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'go -C server-go run .',
+      command: 'go -C server run .',
       url: 'http://127.0.0.1:3101/api/health',
       timeout: 120_000,
       reuseExistingServer: false,

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Port of server/src/perf.ts. Go has no event loop: eventLoop p99/max stay 0 and
+// Go has no event loop: eventLoop p99/max stay 0 and
 // longTasks counts ticks over 50 ms, as in TS.
 
 const (

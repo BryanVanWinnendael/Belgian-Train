@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Port of server/src/irail/{limiter,client,parse,fixture}.ts.
+// Mirrors scripts/lib/irail/{limiter,client,parse,fixture}.ts.
 
 // TokenBucket is the one rate limit shared by every iRail request (feed and compositions).
 type TokenBucket struct {
@@ -230,7 +230,9 @@ func flag(v any) bool { return v == "1" || v == 1.0 || v == true }
 var busRe = regexp.MustCompile(`(?i)BUS`)
 
 // isTrainType: buses and other replacement services appear on liveboards but are not trains.
-func isTrainType(typ, vehicle string) bool { return !busRe.MatchString(typ) && !busRe.MatchString(vehicle) }
+func isTrainType(typ, vehicle string) bool {
+	return !busRe.MatchString(typ) && !busRe.MatchString(vehicle)
+}
 
 var vehiclePrefixRe = regexp.MustCompile(`(?i)^BE\.NMBS\.`)
 

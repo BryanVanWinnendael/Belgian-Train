@@ -7,7 +7,7 @@ history before `bb898b6`).
 
 ## Project
 
-- **Monorepo with npm workspaces** (`shared/`, `web/`) plus a Go server in `server-go/`. The
+- **Monorepo with npm workspaces** (`shared/`, `web/`) plus a Go server in `server/`. The
   offline data scripts import the TypeScript iRail and geometry code in `scripts/lib/`.
 - **The server is Go** (was Node/Fastify until December 2026). Same HTTP and WebSocket API, so the
   web app did not change; resident memory dropped from ~130 MB to ~40 MB, which matters on a small
@@ -26,7 +26,7 @@ history before `bb898b6`).
   lists with per-stop delays and cancellations (`/v1/vehicle`) and compositions (`/v1/composition`).
   No licence agreement, API key or bulk download; the price is that there is no bulk timetable, so the
   server assembles one request at a time.
-- **One token bucket for the whole process** (`TokenBucket` in `server-go/irail.go`), shared by the feed and
+- **One token bucket for the whole process** (`TokenBucket` in `server/irail.go`), shared by the feed and
   the composition fetcher. `IRAIL_MAX_RPS` defaults to 2 and is clamped to 0.1–3 (iRail documents
   3 req/s per IP plus 5 burst); capacity is `min(5, ceil(rate × 2))`. A 429 blocks the bucket for
   `Retry-After`. The rate is the accuracy knob: it sets how stale delays get and how fast the network
@@ -43,7 +43,7 @@ history before `bb898b6`).
   arrival, cached per trip object (WeakMap). iRail already propagates delays.
 - **Persistence in live mode only.** `data/irail-stations.json` and `data/irail-trips.json` let a
   restart show trains at once; fixture mode never writes them, so tests stay hermetic.
-- **The offline fixture speaks the iRail API** (`fixtures/irail.json` + the fixture transport in `server-go/irail.go`).
+- **The offline fixture speaks the iRail API** (`fixtures/irail.json` + the fixture transport in `server/irail.go`).
   Tests, e2e and perf runs go through the same client, parser and feed code as production, with no
   limiter.
 - **Health reports iRail freshness** (`Health.irail`: rate, stations, trips, oldest running data,

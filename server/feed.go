@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Port of server/src/irail/feed.ts and types.ts. Feed state is guarded by app.mu; HTTP
+// Mirrors scripts/lib/irail/feed.ts and types.ts. Feed state is guarded by app.mu; HTTP
 // requests and geometry warm-up run without it.
 
 type TripStop struct {

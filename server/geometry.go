@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Port of server/src/geometry/service.ts. Every method expects the caller to hold app.mu,
+// Mirrors scripts/lib/geometry/service.ts. Every method expects the caller to hold app.mu,
 // except warmTrip and save, which take it themselves.
 
 const snapCandidateM = 30 // parallel tracks at a station are 4–20 m apart
@@ -33,7 +33,9 @@ func encodeURIComponent(s string) string {
 	return b.String()
 }
 
-func geometryID(from, to string) string { return encodeURIComponent(from) + "__" + encodeURIComponent(to) }
+func geometryID(from, to string) string {
+	return encodeURIComponent(from) + "__" + encodeURIComponent(to)
+}
 
 type GeometryService struct {
 	cfg       *Config
@@ -303,4 +305,6 @@ func (g *GeometryService) loadGraph() *railGraph {
 	return graph
 }
 
-func (g *GeometryService) String() string { return fmt.Sprintf("osm=%d straight=%d", g.osm, g.straight) }
+func (g *GeometryService) String() string {
+	return fmt.Sprintf("osm=%d straight=%d", g.osm, g.straight)
+}

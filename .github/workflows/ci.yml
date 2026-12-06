@@ -11,8 +11,8 @@ jobs:
           cache: npm
       - uses: actions/setup-go@v5
         with:
-          go-version-file: server-go/go.mod
-          cache-dependency-path: server-go/go.sum
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - run: npm ci
       - run: npm run check
 

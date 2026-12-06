@@ -17,8 +17,7 @@ import (
 	"time"
 )
 
-// Port of server/src/api/{routes,files}.ts plus the Fastify hooks, compression and static
-// serving from server/src/index.ts.
+// REST routes, PMTiles range serving, compression, security headers and static web/dist.
 
 const attribution = "Source: iRail API · SNCB/NMBS"
 

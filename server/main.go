@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Port of server/src/index.ts: same boot order, same API, one process.
+// Entry point: load config, boot the feed and geometry, serve HTTP and WS in one process.
 
 type App struct {
 	mu       sync.Mutex // schedule, geometry, engine and feed state (Node's single thread)

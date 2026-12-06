@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Port of server/src/composition/{service,parse}.ts.
+// Train compositions from iRail /v1/composition.
 
 type CompositionSummary struct {
 	Units        []float64 `json:"units"`

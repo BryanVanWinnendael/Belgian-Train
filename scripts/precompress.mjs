@@ -1,5 +1,5 @@
 // Writes .br and .gz next to every compressible file in a build directory so the server
-// can serve them as-is (server-go/http.go) instead of compressing per request.
+// can serve them as-is (server/http.go) instead of compressing per request.
 // Usage: node scripts/precompress.mjs web/dist
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
