@@ -370,19 +370,12 @@ scp dev:belgiantrain/data/cache/geometry.bin data/cache/   # optional: skips re-
 sudo chown -R 1000:1000 data                               # the image runs as `node` (uid 1000)
 ```
 
-```yaml
-# compose.yml
-services:
-  belgiantrain:
-    image: ghcr.io/bryanvanwinnendael/belgian-train:latest
-    restart: unless-stopped
-    ports: ['127.0.0.1:3001:3001'] # only nginx reaches it
-    env_file: .env # at least IRAIL_USER_AGENT with your own contact details
-    volumes: ['./data:/app/data']
-```
+`compose.yml` in the repo root runs that image on `127.0.0.1:3001` with `./data` mounted and
+settings from `.env`. Clone the repo on the server (or copy just `compose.yml`), then:
 
 ```bash
-docker compose pull && docker compose up -d
+cp .env.example .env   # set IRAIL_USER_AGENT to your own app name and contact details
+docker compose pull && docker compose up -d   # same command to update after a push to main
 ```
 
 Packages start private on GHCR. Either make it public (GitHub → Packages → belgian-train →

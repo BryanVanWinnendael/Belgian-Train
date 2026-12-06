@@ -1,0 +1,11 @@
+# Production: `docker compose pull && docker compose up -d`, next to a .env and a data/ folder.
+# nginx (deploy/nginx/belgiantrain.conf) proxies the public domain to 127.0.0.1:3001.
+services:
+  belgiantrain:
+    image: ghcr.io/bryanvanwinnendael/belgian-train:latest
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:3001:3001' # only nginx on this host reaches it
+    env_file: .env # at least IRAIL_USER_AGENT with your own contact details
+    volumes:
+      - ./data:/app/data # rail-graph.json, *.pmtiles, cache/; must be owned by uid 1000
