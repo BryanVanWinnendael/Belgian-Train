@@ -274,7 +274,15 @@ export class IrailFeed {
     const now = this.options.clock();
     if (now - this.lastPruneMs > 60_000) this.prune(now);
     this.steps += 1;
-    const discoverFirst = this.pending.size < 10 || this.steps % 4 === 0;
+    // Every other request refreshes the running train with the oldest data (same as server/feed.go).
+    if (this.steps % 2 === 0) {
+      const stale = this.stalestTrip(now);
+      if (stale) {
+        await this.fetchVehicle(stale.vehicle, stale.serviceDate, null);
+        return true;
+      }
+    }
+    const discoverFirst = this.pending.size < 10 || this.steps % 4 === 1;
     if (discoverFirst) {
       const station = this.nextStation(now);
       if (station) {

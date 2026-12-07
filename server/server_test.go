@@ -124,6 +124,39 @@ func TestEncodeURIComponent(t *testing.T) {
 }
 
 // TestFixtureServer boots the whole app on the fixture and checks the HTTP and WS API.
+// Regression: with station liveboards always due, running trains were never re-fetched and
+// their delays froze.
+func TestStepRefreshesRunningTrainsWhileStationsAreDue(t *testing.T) {
+	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:15", "COMPOSITION_ENABLED": "false",
+		"DATA_DIR": t.TempDir(), "LOG_LEVEL": "silent"}
+	cfg := loadConfig(findRoot(), func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	app, err := buildApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := app.feed
+	app.mu.Lock()
+	old := f.clock() - 10*60_000
+	for _, trip := range f.schedule.TripsByID {
+		trip.FetchedAtMs = old
+	}
+	f.lastVisit = map[string]float64{} // every station due again
+	app.mu.Unlock()
+	for i := 0; i < 2; i++ {
+		if _, err := f.step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	for _, trip := range f.schedule.TripsByID {
+		if trip.FetchedAtMs > old {
+			return
+		}
+	}
+	t.Fatal("no running train was refreshed in 2 steps")
+}
+
 func TestFixtureServer(t *testing.T) {
 	root := findRoot()
 	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:15", "COMPOSITION_ENABLED": "false",

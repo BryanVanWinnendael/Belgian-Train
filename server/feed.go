@@ -386,7 +386,15 @@ func (f *Feed) step() (bool, error) {
 		f.prune(now)
 	}
 	f.steps++
-	discoverFirst := len(f.pending) < 10 || f.steps%4 == 0
+	// Every other request refreshes the running train with the oldest data. Without this, one of
+	// ~550 station liveboards was nearly always due and running trains kept hours-old delays.
+	if f.steps%2 == 0 {
+		if stale := f.stalestTrip(now); stale != nil {
+			f.mu.Unlock()
+			return true, f.fetchVehicle(stale.Vehicle, stale.ServiceDate, "")
+		}
+	}
+	discoverFirst := len(f.pending) < 10 || f.steps%4 == 1
 	station := ""
 	if discoverFirst {
 		station = f.nextStation(now)
