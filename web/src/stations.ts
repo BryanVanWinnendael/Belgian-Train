@@ -1,18 +1,26 @@
 import type {
   GeoJSONSource,
   Map as MapLibreMap,
-  MapGeoJSONFeature,
   MapMouseEvent,
+  MapTouchEvent,
   SymbolLayerSpecification,
 } from 'maplibre-gl';
-import type { Station, TrainView } from '@belgiantrain/shared';
-import { stationPopup } from './map.js';
+import type { Station, StationDeparture } from '@belgiantrain/shared';
+import { api } from './api.js';
+import { lineHex } from './colors.js';
 
 export interface StationLayerOptions {
   bounds: [number, number, number, number];
-  getTrains: () => TrainView[];
-  stationName: (id: string | null) => string;
+  /** Panel (same place as the train detail) that shows the departure board. */
+  panel: HTMLElement;
+  /** True when the train is on the map, so its detail can open. */
+  isLive: (tripId: string) => boolean;
+  onSelect: (tripId: string) => void;
+  /** Called when a board opens, so the train detail can close. */
+  onOpen: () => void;
 }
+
+const BOARD_REFRESH_MS = 30_000;
 
 const SOURCE = 'stations';
 const LAYER_IDS = ['stations-halo', 'stations-dot', 'stations-label-major', 'stations-label-all'];
@@ -22,12 +30,16 @@ function formatTime(epochMs: number): string {
 }
 
 /**
- * Station dots and labels from the iRail station list. Departures in the popup
- * come from the trains already in memory, so opening it never calls the server.
+ * Station dots and labels from the iRail station list. Clicking one opens its departure board
+ * (GET /api/stations/{id}/departures) in the detail panel's place, refreshed while open.
  */
 export class StationLayer {
   private data: Station[] = [];
   private visible = true;
+  private pressed: { id: string; name: string; x: number; y: number } | null = null;
+  private listening = false;
+  private boardTimer = 0;
+  private boardToken = 0;
 
   constructor(
     private readonly map: MapLibreMap,
@@ -36,12 +48,6 @@ export class StationLayer {
 
   attach(stations: Station[]): void {
     this.data = stations;
-    // isStyleLoaded() is also false while tiles stream in, after style.load has already
-    // fired, so waiting for style.load could wait forever. idle always comes.
-    if (!this.map.isStyleLoaded()) {
-      this.map.once('idle', () => this.attach(stations));
-      return;
-    }
     const geojson = {
       type: 'FeatureCollection' as const,
       features: stations.map((station) => ({
@@ -50,9 +56,18 @@ export class StationLayer {
         geometry: { type: 'Point' as const, coordinates: [station.lon, station.lat] },
       })),
     };
+    // isStyleLoaded() stays false while tiles stream, and 'idle' never came with 3D buildings and
+    // animated trains on desktop, so the layer was never added. addSource only needs the style
+    // JSON and throws until it is parsed; style.load has not fired yet then, and this listener
+    // runs after main.ts adds the rail layers, so stations stay on top.
     const existing = this.map.getSource(SOURCE) as GeoJSONSource | undefined;
-    if (existing) existing.setData(geojson);
-    else this.map.addSource(SOURCE, { type: 'geojson', data: geojson });
+    try {
+      if (existing) existing.setData(geojson);
+      else this.map.addSource(SOURCE, { type: 'geojson', data: geojson });
+    } catch {
+      this.map.once('style.load', () => this.attach(stations));
+      return;
+    }
 
     if (this.map.getLayer('stations-dot')) return;
     this.map.addLayer({
@@ -115,18 +130,28 @@ export class StationLayer {
       },
     });
 
-    const open = (event: MapMouseEvent & { features?: MapGeoJSONFeature[] }) => {
-      const feature = event.features?.[0];
-      if (!feature) return;
-      const id = String(feature.properties?.id ?? '');
-      const name = String(feature.properties?.name ?? id);
-      const departures = this.departuresFor(id, name);
-      stationPopup(name, departures)
-        .setLngLat(event.lngLat)
-        .addTo(this.map);
+    // Map listeners survive style reloads (dark mode), which re-run attach(); add them once.
+    if (this.listening) return;
+    this.listening = true;
+    // The station is taken at pointer down: with a train selected, deck reads the tap as a miss
+    // and deselects it, which drops the map padding and shifts the map before 'click' fires,
+    // so a layer click handler would hit-test the wrong spot.
+    const press = (event: MapMouseEvent | MapTouchEvent) => {
+      const layers = LAYER_IDS.filter((id) => this.map.getLayer(id));
+      const feature = layers.length ? this.map.queryRenderedFeatures(event.point, { layers })[0] : undefined;
+      this.pressed = feature ? { id: String(feature.properties?.id ?? ''), name: String(feature.properties?.name ?? ''), x: event.point.x, y: event.point.y } : null;
     };
-    for (const id of ['stations-halo', 'stations-dot', 'stations-label-major', 'stations-label-all']) {
-      this.map.on('click', id, open);
+    this.map.on('mousedown', press);
+    this.map.on('touchstart', press);
+    this.map.on('click', (event) => {
+      const hit = this.pressed;
+      this.pressed = null;
+      if (!hit || Math.hypot(event.point.x - hit.x, event.point.y - hit.y) > 6) return;
+      // Stop the map's empty-click handler from closing the board again.
+      event.preventDefault();
+      this.openBoard(hit.id, hit.name || hit.id);
+    });
+    for (const id of LAYER_IDS) {
       this.map.on('mouseenter', id, () => (this.map.getCanvas().style.cursor = 'pointer'));
       this.map.on('mouseleave', id, () => (this.map.getCanvas().style.cursor = ''));
     }
@@ -143,25 +168,106 @@ export class StationLayer {
     return this.visible;
   }
 
-  private departuresFor(stationId: string, stationName: string): Array<{ label: string; time: string; delayed: boolean }> {
-    const now = Date.now();
-    const rows: Array<{ label: string; time: string; delayed: boolean; at: number }> = [];
-    for (const train of this.options.getTrains()) {
-      if (train.cancelled) continue;
-      const atRoot = train.atStopId;
-      const nextRoot = train.nextStopId;
-      const atThis = atRoot === stationId || nextRoot === stationId;
-      const named =
-        (atRoot && this.options.stationName(atRoot) === stationName) ||
-        (nextRoot && this.options.stationName(nextRoot) === stationName);
-      if (!atThis && !named) continue;
-      const at = atRoot === stationId ? now : train.arrMs;
-      if (at < now - 60_000) continue;
-      rows.push({ label: train.label, time: formatTime(at), delayed: train.delaySec >= 60, at });
-    }
-    return rows
-      .sort((a, b) => a.at - b.at)
-      .slice(0, 6)
-      .map(({ label, time, delayed }) => ({ label, time, delayed }));
+  /** Hide the departure board (train selected, close button, empty-map click). */
+  close(): void {
+    window.clearInterval(this.boardTimer);
+    this.boardToken++;
+    this.options.panel.hidden = true;
   }
+
+  private openBoard(stationId: string, name: string): void {
+    this.close();
+    this.options.onOpen();
+    const panel = this.options.panel;
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.className = 'button icon';
+    closeButton.setAttribute('aria-label', 'Close departures');
+    closeButton.textContent = '×';
+    closeButton.addEventListener('click', () => this.close());
+    const actions = el('div', 'detail-actions');
+    actions.append(closeButton);
+    const head = el('div', 'detail-head');
+    head.append(span('detail-number board-title', name), actions);
+    const meta = el('div', 'detail-meta');
+    meta.append(span('board-kind', 'Departures'));
+    const columns = el('div', 'board-row board-columns');
+    columns.append(span('', 'Time'), span('', 'Destination'), span('board-platform-head', 'Platform'));
+    const list = el('ol', 'board');
+    list.append(note('Loading departures…'));
+    panel.replaceChildren(head, meta, columns, list);
+    panel.hidden = false;
+    list.scrollTop = 0;
+
+    const token = this.boardToken;
+    const load = (): void => {
+      api
+        .stationDepartures(stationId)
+        .then((rows) => {
+          if (token !== this.boardToken) return;
+          const live = rows.filter((row) => this.options.isLive(row.tripId)).length;
+          meta.replaceChildren(span('board-kind', 'Departures'), span('', ` · ${rows.length} trains · ${live} on the map · ${formatTime(Date.now())}`));
+          list.replaceChildren(...(rows.length ? rows.map((row) => this.row(row)) : [note('No departures known yet.')]));
+        })
+        .catch((error: unknown) => {
+          if (token !== this.boardToken) return;
+          list.replaceChildren(note(`Could not load the departures (${error instanceof Error ? error.message : 'network error'}).`));
+        });
+    };
+    load();
+    this.boardTimer = window.setInterval(load, BOARD_REFRESH_MS);
+  }
+
+  /** One board line. Trains already on the map open their detail; later ones are not clickable yet. */
+  private row(departure: StationDeparture): HTMLLIElement {
+    const li = document.createElement('li');
+    const live = this.options.isLive(departure.tripId);
+    const item = document.createElement(live ? 'button' : 'div');
+    item.className = `board-row board-train${departure.cancelled ? ' cancelled' : ''}`;
+
+    const time = el('span', 'board-time');
+    time.append(span('board-sched', formatTime(departure.timeMs)));
+    const delayMin = Math.round(departure.delaySec / 60);
+    if (!departure.cancelled && delayMin > 0) time.append(span(`board-delay ${delayMin >= 5 ? 'bad' : 'warn'}`, `+${delayMin}'`));
+
+    const dest = el('span', 'board-dest');
+    const badge = span('line-badge board-badge', departure.label.split(/\s+/)[0] || departure.category);
+    badge.style.background = lineHex(departure.category, departure.label);
+    const sub = el('span', 'board-sub');
+    sub.append(badge, span('', departure.label));
+    if (departure.cancelled) sub.append(span('board-cancelled', 'Cancelled'));
+    else if (!live) sub.append(span('board-later', 'not on the map yet'));
+    dest.append(span('board-headsign', departure.headsign), sub);
+
+    const platform = span(`board-platform${departure.platformChanged ? ' changed' : ''}`, departure.platform || '–');
+    if (departure.platformChanged) platform.title = 'Platform changed';
+
+    item.append(time, dest, platform);
+    if (live) {
+      (item as HTMLButtonElement).type = 'button';
+      item.addEventListener('click', () => this.options.onSelect(departure.tripId));
+    }
+    li.append(item);
+    return li;
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  element.className = className;
+  return element;
+}
+
+function span(className: string, text: string): HTMLSpanElement {
+  const element = document.createElement('span');
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function note(text: string): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'pop-empty';
+  li.textContent = text;
+  return li;
 }

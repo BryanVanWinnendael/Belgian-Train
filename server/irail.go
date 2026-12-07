@@ -312,6 +312,8 @@ type vehicleStop struct {
 	schedArr, schedDep       float64
 	arrDelay, depDelay       float64
 	arrCanceled, depCanceled bool
+	platform                 string
+	platformChanged          bool
 }
 
 type parsedVehicle struct {
@@ -363,6 +365,11 @@ func parseVehicle(payload any) *parsedVehicle {
 			depDelay:    num(row["departureDelay"], delay),
 			arrCanceled: canceled,
 			depCanceled: canceled,
+		}
+		// iRail sends "?" when the platform is unknown; platforminfo.normal is "0" after a change.
+		if p := text(row["platform"]); p != "?" {
+			stop.platform = p
+			stop.platformChanged = p != "" && text(record(row["platforminfo"])["normal"]) == "0"
 		}
 		if stop.schedArr == 0 {
 			stop.schedArr = schedDep
@@ -533,6 +540,8 @@ func (t *fixtureTransport) vehicle(id, date string) (int, any) {
 			"canceled":               fmtFlag(canceled),
 			"arrivalCanceled":        fmtFlag(canceled),
 			"departureCanceled":      fmtFlag(canceled),
+			"platform":               strconv.Itoa(index%9 + 1),
+			"platforminfo":           jsonObj{"name": strconv.Itoa(index%9 + 1), "normal": "1"},
 			"left":                   "0",
 			"arrived":                "0",
 			"isExtraStop":            "0",

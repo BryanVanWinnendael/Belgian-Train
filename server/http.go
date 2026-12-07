@@ -115,6 +115,7 @@ func (a *App) middleware(next http.Handler) http.Handler {
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/stations", a.stations)
+	mux.HandleFunc("GET /api/stations/{id}/departures", a.stationDepartures)
 	mux.HandleFunc("GET /api/trips/{tripId}/geometry", a.tripGeometry)
 	mux.HandleFunc("GET /api/geometry/{from}/{to}", a.segmentGeometry)
 	mux.HandleFunc("GET /api/trains/{tripId}", a.train)
@@ -146,6 +147,23 @@ func (a *App) stations(w http.ResponseWriter, r *http.Request) {
 	if notModified(w, r, etag) {
 		return
 	}
+	writeJSON(w, r, http.StatusOK, out)
+}
+
+func (a *App) stationDepartures(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	a.mu.Lock()
+	_, known := a.schedule.Stations[id]
+	var out []StationDeparture
+	if known {
+		out = a.engine.departures(id, a.clock())
+	}
+	a.mu.Unlock()
+	if !known {
+		writeError(w, r, http.StatusNotFound, "Unknown station")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=15")
 	writeJSON(w, r, http.StatusOK, out)
 }
 

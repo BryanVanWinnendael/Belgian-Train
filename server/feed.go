@@ -22,6 +22,9 @@ type TripStop struct {
 	ArrDelaySec float64 `json:"arrDelaySec"`
 	DepDelaySec float64 `json:"depDelaySec"`
 	Skipped     bool    `json:"skipped"`
+	// Platform is "" when iRail does not know it; PlatformChanged when it differs from the plan.
+	Platform        string `json:"platform,omitempty"`
+	PlatformChanged bool   `json:"platformChanged,omitempty"`
 }
 
 type Trip struct {
@@ -100,7 +103,8 @@ func tripFromVehicle(parsed *parsedVehicle, fetchedAtMs float64) *Trip {
 			skipped = s.arrCanceled
 		}
 		stops[i] = TripStop{StopID: s.station.ID, ArrSec: s.schedArr - base, DepSec: s.schedDep - base,
-			ArrDelaySec: s.arrDelay, DepDelaySec: s.depDelay, Skipped: skipped}
+			ArrDelaySec: s.arrDelay, DepDelaySec: s.depDelay, Skipped: skipped,
+			Platform: s.platform, PlatformChanged: s.platformChanged}
 		cancelled = cancelled && skipped
 	}
 	return &Trip{

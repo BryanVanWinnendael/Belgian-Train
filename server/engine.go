@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -313,6 +314,60 @@ func (e *Engine) viewFor(t *Trip, nowMs float64) *TrainView {
 		return v
 	}
 	return nil
+}
+
+// StationDeparture is one known train still due at a station (GET /api/stations/{id}/departures).
+type StationDeparture struct {
+	TripID    string  `json:"tripId"`
+	Label     string  `json:"label"`
+	Category  string  `json:"category"`
+	Headsign  string  `json:"headsign"`
+	TimeMs    float64 `json:"timeMs"` // scheduled departure, as on a station board
+	DelaySec  float64 `json:"delaySec"`
+	Cancelled bool    `json:"cancelled"` // whole train cancelled or this stop skipped
+	Platform        string `json:"platform,omitempty"`
+	PlatformChanged bool   `json:"platformChanged,omitempty"`
+}
+
+const maxStationDepartures = 60
+
+// departures is the station's departure board: every known trip that still leaves the station
+// (by id or same name, as iRail has duplicate ids for some stations), sorted by predicted time.
+// Trains ending here are left out, as on a real board.
+func (e *Engine) departures(stationID string, nowMs float64) []StationDeparture {
+	name := e.schedule.Stations[stationID].Name
+	out := []StationDeparture{}
+	for _, serviceDate := range relevantServiceDates(nowMs) {
+		base := serviceDateBase(serviceDate)
+		for _, t := range e.feed.tripsFor(serviceDate) {
+			p := tripPrediction(t)
+			last := len(t.Stops) - 1
+			if last < 1 {
+				continue
+			}
+			for i, s := range t.Stops[:last] {
+				if s.StopID != stationID && (name == "" || e.schedule.Stations[s.StopID].Name != name) {
+					continue
+				}
+				if (base+p.stops[i].predDepSec)*1000 < nowMs-60_000 {
+					continue
+				}
+				// Predicted minus scheduled, so the board's "+N'" matches the sort order.
+				delay := jsRound(math.Max(0, p.stops[i].predDepSec-s.DepSec))
+				out = append(out, StationDeparture{TripID: t.ID, Label: t.Label, Category: t.Category, Headsign: t.Headsign,
+					TimeMs: (base + s.DepSec) * 1000, DelaySec: delay, Cancelled: p.cancelled || s.Skipped,
+					Platform: s.Platform, PlatformChanged: s.PlatformChanged})
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		return out[a].TimeMs+out[a].DelaySec*1000 < out[b].TimeMs+out[b].DelaySec*1000
+	})
+	if len(out) > maxStationDepartures {
+		out = out[:maxStationDepartures]
+	}
+	return out
 }
 
 // detail is the stop list with predicted times, or nil when the trip is not running.

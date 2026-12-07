@@ -1,6 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as maplibregl from 'maplibre-gl';
-import { Map as MapLibreMap, AttributionControl, Popup } from 'maplibre-gl';
+import { Map as MapLibreMap, AttributionControl } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { GeoPoint } from '@belgiantrain/shared';
@@ -440,21 +440,6 @@ export type ProjectionMode = 'globe' | 'mercator';
 
 export function setProjection(map: MapLibreMap, mode: ProjectionMode): void {
   map.setProjection({ type: mode });
-}
-
-/** Small station popup used by the map click handler. */
-export function stationPopup(name: string, departures: Array<{ label: string; time: string; delayed: boolean }>): Popup {
-  const rows = departures.length
-    ? departures
-        .map(
-          (departure) =>
-            `<li><span class="pop-time${departure.delayed ? ' late' : ''}">${departure.time}</span><span>${departure.label}</span></li>`,
-        )
-        .join('')
-    : '<li class="pop-empty">No upcoming departures in the live window.</li>';
-  return new Popup({ closeButton: true, maxWidth: '260px', className: 'station-popup' }).setHTML(
-    `<strong>${name}</strong><ul>${rows}</ul>`,
-  );
 }
 
 export class TerrainElevation {

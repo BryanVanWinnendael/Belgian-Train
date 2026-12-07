@@ -117,6 +117,22 @@ export interface TrainDetail extends TrainView {
   disturbances?: Disturbance[];
 }
 
+/** GET /api/stations/{id}/departures: one row of the station's departure board. */
+export interface StationDeparture {
+  tripId: string;
+  label: string;
+  category: string;
+  headsign: string;
+  /** Scheduled departure; the expected one is timeMs + delaySec. */
+  timeMs: number;
+  delaySec: number;
+  /** Whole train cancelled, or this stop skipped. */
+  cancelled: boolean;
+  /** Missing when iRail does not know it yet. */
+  platform?: string;
+  platformChanged?: boolean;
+}
+
 /** iRail /v1/disturbances item: unplanned disturbance or planned works. */
 export interface Disturbance {
   id: string;

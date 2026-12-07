@@ -168,7 +168,7 @@ body:not(.dark) .icon-sun {
   border-color: var(--accent);
 }
 
-/* iRail has ~40 line categories (S1, S10, …): two columns, scrolling, so the train list stays visible. */
+/* iRail has ~40 line categories (S1, S10, â€¦): two columns, scrolling, so the train list stays visible. */
 .filter-list {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -492,6 +492,19 @@ body:not(.dark) .icon-sun {
 
 .detail-disturbances > .disturbance-meta {
   padding: 0;
+}
+
+.detail-disturbances-summary {
+  padding: 2px 0 6px;
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.detail-disturbances-summary span {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 /* Detail panel */
@@ -891,40 +904,176 @@ body:not(.dark) .icon-sun {
   color: var(--muted);
 }
 
-/* Station popup */
-.station-popup .maplibregl-popup-content {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--panel);
+/* Station departure board: the detail panel's card, laid out like a station's departure board. */
+.board-title {
+  font-size: 19px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.board-kind {
   color: var(--text);
-  box-shadow: var(--shadow);
-  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
-.station-popup ul {
-  margin: 6px 0 0;
-  padding: 0;
+.board-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 54px;
+  gap: 10px;
+  align-items: center;
+}
+
+.board-columns {
+  flex: none;
+  padding: 8px 22px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.board-platform-head {
+  text-align: center;
+}
+
+.board {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
   list-style: none;
+  overscroll-behavior: contain;
 }
 
-.station-popup li {
-  display: flex;
-  gap: 8px;
-  padding: 3px 0;
+.board li + li {
   border-top: 1px solid var(--line);
 }
 
-.pop-time {
-  font-variant-numeric: tabular-nums;
-  font-weight: 650;
+.board-train {
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
 }
 
-.pop-time.late {
+button.board-train {
+  cursor: pointer;
+}
+
+button.board-train:hover {
+  background: rgba(47, 111, 208, 0.08);
+}
+
+.board-time {
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.board-sched {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.board-delay {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.board-delay.warn {
   color: var(--warn);
 }
 
-.pop-empty {
+.board-delay.bad {
+  color: var(--bad);
+}
+
+.board-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.board-headsign {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.board-badge {
+  min-width: 24px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+
+.board-cancelled {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.board-later {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+div.board-train {
+  opacity: 0.6;
+}
+
+.board-train.cancelled .board-sched,
+.board-train.cancelled .board-headsign {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.board-platform {
+  justify-self: center;
+  min-width: 34px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  text-align: center;
+}
+
+.board-platform.changed {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #fff;
+}
+
+.pop-empty {
+  padding: 10px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
 }
 
 @media (max-width: 760px) {

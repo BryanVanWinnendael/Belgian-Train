@@ -124,16 +124,17 @@ app.innerHTML = `
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
-    <section id="detail-disturbances-wrap" class="detail-disturbances" hidden>
-      <h3 class="disturbance-heading">May affect this train</h3>
+    <details id="detail-disturbances-wrap" class="detail-disturbances" hidden>
+      <summary class="detail-disturbances-summary">⚠ May affect this train <span id="detail-disturbance-count"></span></summary>
       <div id="detail-disturbances" class="disturbance-list"></div>
       <p class="disturbance-meta">Matched by station names on the route; iRail does not link disturbances to trains.</p>
-    </section>
+    </details>
     <ol id="detail-stops" class="stops"></ol>
     <button id="detail-more" class="detail-more" type="button" hidden></button>
     <p id="detail-note" class="detail-note"></p>
     <p id="detail-source" class="detail-source"></p>
   </aside>
+  <aside id="station-board" class="detail station-board" hidden aria-live="polite"></aside>
 
   <footer class="footer">
     <span class="footer-status"><span id="mode">connecting…</span> · <span id="freshness">…</span></span>
@@ -179,7 +180,8 @@ const disturbanceButton = document.querySelector<HTMLButtonElement>('#disturbanc
 const disturbanceCount = document.querySelector<HTMLSpanElement>('#disturbance-count')!;
 const disturbancePanel = document.querySelector<HTMLDivElement>('#disturbance-panel')!;
 const disturbanceList = document.querySelector<HTMLDivElement>('#disturbance-list')!;
-const detailDisturbancesWrap = document.querySelector<HTMLElement>('#detail-disturbances-wrap')!;
+const detailDisturbancesWrap = document.querySelector<HTMLDetailsElement>('#detail-disturbances-wrap')!;
+const detailDisturbanceCount = document.querySelector<HTMLSpanElement>('#detail-disturbance-count')!;
 const detailDisturbances = document.querySelector<HTMLDivElement>('#detail-disturbances')!;
 
 function loadDisturbances(): void {
@@ -404,6 +406,7 @@ function selectTrain(id: string | null, fly = true): void {
     updateListSelection();
     return;
   }
+  stationLayer?.close(); // the detail takes the departure board's place
   perf.clickStart();
   const train = live?.get(id);
   if (!train) {
@@ -416,6 +419,8 @@ function selectTrain(id: string | null, fly = true): void {
     stopsExpanded = false;
     detailNote.textContent = '';
     detailDisturbancesWrap.hidden = true;
+    // Collapsed on phones so the stop times stay readable in the bottom sheet.
+    detailDisturbancesWrap.open = !window.matchMedia('(max-width: 760px)').matches;
     detailSource.textContent = '';
     detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
     detailMore.hidden = true;
@@ -600,6 +605,7 @@ function renderStops(train: TrainDetail): void {
 function renderDetailFooter(train: TrainDetail): void {
   const matched = train.disturbances ?? [];
   detailDisturbancesWrap.hidden = matched.length === 0;
+  detailDisturbanceCount.textContent = `(${matched.length})`;
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
   const notes = [
@@ -758,8 +764,10 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV || perf.enabled) (window as unknown as { __live?: LiveTrains }).__live = live;
   stationLayer = new StationLayer(map, {
     bounds: config.mapBounds,
-    getTrains: () => live?.list() ?? [],
-    stationName,
+    panel: document.querySelector<HTMLElement>('#station-board')!,
+    isLive: (tripId) => Boolean(live?.get(tripId)),
+    onSelect: (tripId) => selectTrain(tripId),
+    onOpen: () => selectTrain(null),
   });
 
   const reloadOverlays = (): void => {
@@ -815,7 +823,10 @@ async function boot(): Promise<void> {
     // deck pick for this same pointer, so a train selection survives this clear.
     window.setTimeout(() => {
       if (live?.pickedTrain) return;
-      if (!event.defaultPrevented && map.queryRenderedFeatures(event.point).length === 0) selectTrain(null);
+      if (!event.defaultPrevented && map.queryRenderedFeatures(event.point).length === 0) {
+        selectTrain(null);
+        stationLayer?.close();
+      }
     }, 0);
   });
   window.addEventListener('resize', () => {

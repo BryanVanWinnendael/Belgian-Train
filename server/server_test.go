@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -155,6 +156,68 @@ func TestStepRefreshesRunningTrainsWhileStationsAreDue(t *testing.T) {
 		}
 	}
 	t.Fatal("no running train was refreshed in 2 steps")
+}
+
+func TestStationDeparturesListRunningTrainAtLaterStop(t *testing.T) {
+	// 08:05: IC3033 left at 08:00 and still departs its middle stop at 08:09.
+	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:05", "COMPOSITION_ENABLED": "false",
+		"DATA_DIR": t.TempDir(), "LOG_LEVEL": "silent"}
+	cfg := loadConfig(findRoot(), func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	app, err := buildApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(app.routes())
+	defer server.Close()
+	// A running train must be on the board of a later stop it still leaves, with its platform, and not on its terminus board (arrivals are not departures).
+	app.mu.Lock()
+	var trip *Trip
+	ahead := -1
+	for _, candidate := range app.schedule.TripsByID {
+		if app.engine.viewFor(candidate, app.clock()) == nil || candidate.Cancelled {
+			continue
+		}
+		base, p := serviceDateBase(candidate.ServiceDate), tripPrediction(candidate)
+		for i := len(candidate.Stops) - 2; i >= 0; i-- {
+			if (base+p.stops[i].predDepSec)*1000 > app.clock()+120_000 {
+				trip, ahead = candidate, i
+			}
+		}
+		if trip != nil {
+			break
+		}
+	}
+	app.mu.Unlock()
+	if trip == nil {
+		t.Fatal("no running fixture trip with a departure ahead")
+	}
+	board := func(stationID string) []StationDeparture {
+		res, err := http.Get(server.URL + "/api/stations/" + url.PathEscape(stationID) + "/departures")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var rows []StationDeparture
+		_ = json.NewDecoder(res.Body).Decode(&rows)
+		return rows
+	}
+	found := false
+	for _, row := range board(trip.Stops[ahead].StopID) {
+		if row.TripID == trip.ID {
+			found = row.Platform != ""
+		}
+	}
+	if !found {
+		t.Fatalf("%s missing (or without platform) on the %s board", trip.ID, trip.Stops[ahead].StopID)
+	}
+	for _, row := range board(trip.Stops[len(trip.Stops)-1].StopID) {
+		if row.TripID == trip.ID {
+			t.Fatalf("%s listed on its terminus board", trip.ID)
+		}
+	}
+	if res, _ := http.Get(server.URL + "/api/stations/NOPE/departures"); res.StatusCode != 404 {
+		t.Fatalf("unknown station: HTTP %d", res.StatusCode)
+	}
 }
 
 func TestFixtureServer(t *testing.T) {

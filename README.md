@@ -180,6 +180,17 @@ attribution is the compact “i” bottom-right and also credits the train data;
   road, POI, water, town and village labels and keeps cities, countries and station names. Text baked
   into the OpenRailwayMap tiles stays visible.
 
+## Station departure board
+
+Clicking a station opens its departure board where the train detail panel sits (top right; a
+bottom sheet on phones): scheduled time with the delay under it, destination, train and platform
+(highlighted when changed), up to 60 departures, soonest first, refreshed every 30 s while open.
+Trains ending at the station are left out, as on a real board. It comes from
+`GET /api/stations/{id}/departures`, built from the trips the server already polls, so it makes no
+extra iRail requests. A train only appears once the server has found it on a liveboard, usually
+within the hour before it calls; platforms show once its vehicle data has been fetched. Trains
+already on the map are clickable and open their detail panel.
+
 ## Disturbances (iRail)
 
 The warning button next to the train count (top left) lists every current disruption and planned works
