@@ -314,6 +314,7 @@ type vehicleStop struct {
 	arrCanceled, depCanceled bool
 	platform                 string
 	platformChanged          bool
+	occupancy                string // low, medium, high; "" when unknown
 }
 
 type parsedVehicle struct {
@@ -370,6 +371,11 @@ func parseVehicle(payload any) *parsedVehicle {
 		if p := text(row["platform"]); p != "?" {
 			stop.platform = p
 			stop.platformChanged = p != "" && text(record(row["platforminfo"])["normal"]) == "0"
+		}
+		// SNCB's occupancy forecast for leaving this stop.
+		switch o := text(record(row["occupancy"])["name"]); o {
+		case "low", "medium", "high":
+			stop.occupancy = o
 		}
 		if stop.schedArr == 0 {
 			stop.schedArr = schedDep
@@ -542,6 +548,7 @@ func (t *fixtureTransport) vehicle(id, date string) (int, any) {
 			"departureCanceled":      fmtFlag(canceled),
 			"platform":               strconv.Itoa(index%9 + 1),
 			"platforminfo":           jsonObj{"name": strconv.Itoa(index%9 + 1), "normal": "1"},
+			"occupancy":              jsonObj{"name": []string{"low", "medium", "high"}[index%3]},
 			"left":                   "0",
 			"arrived":                "0",
 			"isExtraStop":            "0",

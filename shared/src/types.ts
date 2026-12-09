@@ -107,6 +107,8 @@ export interface StopDetail {
   predArrSec: number;
   predDepSec: number;
   skipped: boolean;
+  /** SNCB's occupancy forecast when leaving this stop; missing when unknown. */
+  occupancy?: 'low' | 'medium' | 'high';
 }
 
 export interface TrainDetail extends TrainView {

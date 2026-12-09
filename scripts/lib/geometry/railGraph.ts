@@ -7,6 +7,52 @@ export interface RailGraph {
   nodes: Node[];
   edges: Edge[];
   stations: Record<string, number>; // station id -> node index
+  /** station id -> OSM railway:track_ref (the platform number) -> node on that track */
+  platforms?: Record<string, Record<string, number>>;
+}
+
+/**
+ * For each station, the node of each `railway:track_ref` track nearest the station, within
+ * `radiusM`. A track node counts only for the station it is nearest to, so neighbouring
+ * stations don't steal each other's platforms.
+ */
+export function platformNodes(
+  nodes: Node[],
+  ways: Array<WayGeometry & { tags: Record<string, string> }>,
+  stations: Array<{ id: string; lat: number; lon: number }>,
+  radiusM = 500,
+): Record<string, Record<string, number>> {
+  const index = new Map(nodes.map((node, i) => [key(node), i]));
+  const best = new Map<string, { node: number; distance: number }>(); // `${station}\n${ref}`
+  const pad = radiusM / 60_000; // generous degrees for the coarse prefilter
+  for (const way of ways) {
+    const ref = way.tags['railway:track_ref']?.trim();
+    if (!ref) continue;
+    const lats = way.coords.map((c) => c[0]);
+    const lons = way.coords.map((c) => c[1]);
+    const box = [Math.min(...lats) - pad, Math.max(...lats) + pad, Math.min(...lons) - 2 * pad, Math.max(...lons) + 2 * pad];
+    const near = stations.filter((s) => s.lat >= box[0]! && s.lat <= box[1]! && s.lon >= box[2]! && s.lon <= box[3]!);
+    for (const station of near) {
+      let nearest: Node | null = null;
+      let distance = Infinity;
+      for (const coord of way.coords) {
+        const d = distanceM({ lat: coord[0], lon: coord[1] }, station);
+        if (d < distance) [nearest, distance] = [coord, d];
+      }
+      if (!nearest || distance > radiusM) continue;
+      const point = { lat: nearest[0], lon: nearest[1] };
+      if (near.some((other) => distanceM(point, other) < distance - 1)) continue;
+      const node = index.get(key(nearest));
+      const id = `${station.id}\n${ref}`;
+      if (node !== undefined && distance < (best.get(id)?.distance ?? Infinity)) best.set(id, { node, distance });
+    }
+  }
+  const out: Record<string, Record<string, number>> = {};
+  for (const [id, { node }] of best) {
+    const [station, ref] = id.split('\n') as [string, string];
+    (out[station] ??= {})[ref] = node;
+  }
+  return out;
 }
 
 export interface WayGeometry {

@@ -163,14 +163,54 @@ func (g *GeometryService) get(from, to string) *SegmentGeometry {
 	return geometry
 }
 
+// getVia is get, but ending on the given platform tracks when the graph knows them, so two trains
+// at different platforms of one station are drawn on different tracks.
+func (g *GeometryService) getVia(from, fromPlat, to, toPlat string) *SegmentGeometry {
+	base := g.get(from, to)
+	if fromPlat == "" && toPlat == "" || base.Approximate {
+		return base
+	}
+	id := geometryID(from, to) + "@" + encodeURIComponent(fromPlat) + "@" + encodeURIComponent(toPlat)
+	if cached, ok := g.cache[id]; ok {
+		return cached
+	}
+	geometry := base // also cached under id (but not saved) when no platform track is known
+	if graph := g.loadGraph(); graph != nil {
+		fromNode, toNode := graph.platformNode(from, fromPlat), graph.platformNode(to, toPlat)
+		if fromNode >= 0 || toNode >= 0 {
+			ends := func(node int, stop string) []int {
+				if node >= 0 {
+					return []int{node}
+				}
+				if n, _ := g.resolveStationNode(graph, stop, g.schedule.Stations[stop]); n >= 0 {
+					return graph.nodesWithin(graph.lat[n], graph.lon[n], snapCandidateM)
+				}
+				return nil
+			}
+			path := graph.shortestPath(ends(fromNode, from), ends(toNode, to))
+			if len(path) >= 2 {
+				points := make([]GeoPoint, len(path))
+				for k, i := range path {
+					points[k] = GeoPoint{Lon: graph.lon[i], Lat: graph.lat[i]}
+				}
+				// A wrongly tagged track would send the train on a detour; keep the plain route then.
+				if routed := makeGeometry(id, points, false); routed.LengthM <= base.LengthM*1.2+1000 {
+					geometry = routed
+					g.dirty = true
+				}
+			}
+		}
+	}
+	g.cache[id] = geometry
+	return geometry
+}
+
 // warmTrip routes every uncached segment of a trip, releasing the lock between segments.
 func (g *GeometryService) warmTrip(trip *Trip) {
 	for i := 0; i+1 < len(trip.Stops); i++ {
 		g.mu.Lock()
-		from, to := trip.Stops[i].StopID, trip.Stops[i+1].StopID
-		if _, ok := g.cache[geometryID(from, to)]; !ok {
-			g.get(from, to)
-		}
+		a, b := trip.Stops[i], trip.Stops[i+1]
+		g.getVia(a.StopID, a.Platform, b.StopID, b.Platform)
 		g.mu.Unlock()
 	}
 }
@@ -188,8 +228,8 @@ func (g *GeometryService) trip(tripID string) *TripGeometry {
 	}
 	parts := make([]tripPart, 0, len(trip.Stops)-1)
 	for i := 0; i+1 < len(trip.Stops); i++ {
-		from, to := trip.Stops[i].StopID, trip.Stops[i+1].StopID
-		parts = append(parts, tripPart{geometry: g.get(from, to), from: from, to: to})
+		a, b := trip.Stops[i], trip.Stops[i+1]
+		parts = append(parts, tripPart{geometry: g.getVia(a.StopID, a.Platform, b.StopID, b.Platform), from: a.StopID, to: b.StopID})
 	}
 	result := makeTripGeometry(tripID, parts)
 	g.tripCache[tripID] = result

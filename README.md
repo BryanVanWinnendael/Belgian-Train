@@ -237,6 +237,11 @@ Every station pair is resolved in this order and the level is logged:
 1. **OSM rail graph** — shortest path between the two stations snapped to `data/rail-graph.json`.
 2. **Straight line** — flagged `approximate`; the UI says so in the train detail panel.
 
+When iRail gives a stop's platform and OSM tags that track with `railway:track_ref`, the route
+starts or ends on that platform track, so trains at different platforms stand on different tracks.
+The graph builder stores these as `platforms` in `data/rail-graph.json` (about 56 stations; e.g.
+Antwerpen-Centraal has no tags); other stops use the plain station route. Rebuild the graph to get them.
+
 Routed pairs are stored in `data/cache/geometry.bin` (saved every 5 minutes and on shutdown) and
 the file only grows, because iRail station ids do not change. The feed routes every segment of a new
 trip before publishing it, so Dijkstra does not run on the 1 Hz tick.

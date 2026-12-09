@@ -25,6 +25,8 @@ type TripStop struct {
 	// Platform is "" when iRail does not know it; PlatformChanged when it differs from the plan.
 	Platform        string `json:"platform,omitempty"`
 	PlatformChanged bool   `json:"platformChanged,omitempty"`
+	// Occupancy is SNCB's forecast when leaving the stop: low, medium, high, or "" when unknown.
+	Occupancy string `json:"occupancy,omitempty"`
 }
 
 type Trip struct {
@@ -104,7 +106,7 @@ func tripFromVehicle(parsed *parsedVehicle, fetchedAtMs float64) *Trip {
 		}
 		stops[i] = TripStop{StopID: s.station.ID, ArrSec: s.schedArr - base, DepSec: s.schedDep - base,
 			ArrDelaySec: s.arrDelay, DepDelaySec: s.depDelay, Skipped: skipped,
-			Platform: s.platform, PlatformChanged: s.platformChanged}
+			Platform: s.platform, PlatformChanged: s.platformChanged, Occupancy: s.occupancy}
 		cancelled = cancelled && skipped
 	}
 	return &Trip{
@@ -575,7 +577,7 @@ func (f *Feed) fetchVehicle(vehicle, serviceDate, pendingKey string) error {
 func routeKey(t *Trip) string {
 	ids := make([]string, len(t.Stops))
 	for i, s := range t.Stops {
-		ids[i] = s.StopID
+		ids[i] = s.StopID + "@" + s.Platform // a platform change moves the train to another track
 	}
 	return strings.Join(ids, "|")
 }

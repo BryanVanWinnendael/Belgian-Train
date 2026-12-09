@@ -114,6 +114,7 @@ app.innerHTML = `
       <span id="detail-badge" class="line-badge"></span>
       <span id="detail-number" class="detail-number"></span>
       <span class="live-dot" aria-hidden="true"></span>
+      <span id="detail-occupancy" class="occ-badge" hidden></span>
       <div class="detail-actions">
         <button id="follow" class="button" type="button">Follow</button>
         <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
@@ -160,6 +161,7 @@ const detailNumber = document.querySelector<HTMLSpanElement>('#detail-number')!;
 const detailHeadsign = document.querySelector<HTMLSpanElement>('#detail-headsign')!;
 const detailMeta = document.querySelector<HTMLDivElement>('#detail-meta')!;
 const detailStops = document.querySelector<HTMLOListElement>('#detail-stops')!;
+const detailOccupancy = document.querySelector<HTMLSpanElement>('#detail-occupancy')!;
 const detailMore = document.querySelector<HTMLButtonElement>('#detail-more')!;
 const detailNote = document.querySelector<HTMLParagraphElement>('#detail-note')!;
 const detailSource = document.querySelector<HTMLParagraphElement>('#detail-source')!;
@@ -313,6 +315,34 @@ function stationName(id: string | null): string {
   return (id && live?.stations.get(id)?.name) || id || '';
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** Open a station's departure board and fly the map to it. */
+function goToStation(id: string): void {
+  const station = live?.stations.get(id);
+  if (!station || !stationLayer) return;
+  stationLayer.openBoard(id, station.name); // also closes the train detail
+  mapInstance?.flyTo({
+    center: [station.lon, station.lat],
+    zoom: Math.max(mapInstance.getZoom(), 14),
+    padding: mapPadding(true), // keep the station clear of the board
+    duration: animationDuration(),
+  });
+}
+
+const MAX_STATION_RESULTS = 5;
+
+function stationMatches(): Station[] {
+  const query = searchText.trim().toLowerCase();
+  if (query.length < 2) return [];
+  return stations
+    .filter((station) => station.name.toLowerCase().includes(query))
+    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)) || a.name.localeCompare(b.name))
+    .slice(0, MAX_STATION_RESULTS);
+}
+
 function delayText(seconds: number): string {
   if (seconds < 60) return 'on time';
   return `+${Math.round(seconds / 60)} min`;
@@ -373,7 +403,19 @@ function renderList(): void {
   if (!live) return;
   const trains = live.list().sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   const visible = trains.filter(matches);
-  const html = visible
+  const stationHits = stationMatches();
+  const stationHtml = stationHits
+    .map(
+      (station) => `<li>
+      <button class="train station-result" type="button" data-station="${escapeHtml(station.id)}">
+        <span class="station-result-icon" aria-hidden="true"></span>
+        <span class="train-head">${escapeHtml(station.name)}</span>
+        <span class="delay muted">station</span>
+      </button>
+    </li>`,
+    )
+    .join('');
+  const html = stationHtml + visible
     .map(
       (train) => `<li>
       <button class="train${train.id === detailId ? ' is-selected' : ''}" type="button" data-id="${train.id}">
@@ -390,7 +432,7 @@ function renderList(): void {
     trainList.innerHTML = html;
     lastListHtml = html;
   }
-  emptyNote.hidden = visible.length > 0;
+  emptyNote.hidden = visible.length + stationHits.length > 0;
 }
 
 function selectTrain(id: string | null, fly = true): void {
@@ -418,9 +460,10 @@ function selectTrain(id: string | null, fly = true): void {
     lastDetail = null;
     stopsExpanded = false;
     detailNote.textContent = '';
+    detailOccupancy.hidden = true;
     detailDisturbancesWrap.hidden = true;
-    // Collapsed on phones so the stop times stay readable in the bottom sheet.
-    detailDisturbancesWrap.open = !window.matchMedia('(max-width: 760px)').matches;
+    // Collapsed by default so the stop times stay in view.
+    detailDisturbancesWrap.open = false;
     detailSource.textContent = '';
     detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
     detailMore.hidden = true;
@@ -452,15 +495,17 @@ function updateListSelection(): void {
   }
 }
 
-function updateMapPadding(): void {
-  if (!mapInstance) return;
+/** Map padding that keeps the focus clear of the side card (desktop) or bottom sheet (phones). */
+function mapPadding(panelOpen: boolean): { bottom: number; right: number } {
   const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const sheet = detailId ? 0.58 : 0;
-  mapInstance.setPadding({
-    bottom: mobile ? Math.round(window.innerHeight * sheet) + 40 : 0,
-    // Keep the selected train out from under the floating card.
-    right: !mobile && detailId ? 392 : 0,
-  });
+  return {
+    bottom: mobile ? Math.round(window.innerHeight * (panelOpen ? 0.58 : 0)) + 40 : 0,
+    right: !mobile && panelOpen ? 392 : 0,
+  };
+}
+
+function updateMapPadding(): void {
+  mapInstance?.setPadding(mapPadding(detailId !== null));
 }
 
 async function loadDetail(id: string, quiet: boolean, all = false): Promise<void> {
@@ -538,15 +583,35 @@ function renderDetailBase(train: TrainView): void {
   if (!detailSource.textContent) detailSource.textContent = 'Source: SNCB/NMBS · iRail';
 }
 
+const OCCUPANCY_LABEL = { low: 'Low', medium: 'Medium', high: 'High' } as const;
+const PERSON_SVG =
+  '<svg viewBox="0 0 10 14" aria-hidden="true"><circle cx="5" cy="3" r="2.6"/><path d="M0.6 14v-3.6C0.6 8 2.6 6.6 5 6.6S9.4 8 9.4 10.4V14z"/></svg>';
+
+/** Three person icons, filled up to the forecast level (none for unknown). */
+function occupancyIcons(level: keyof typeof OCCUPANCY_LABEL | undefined): string {
+  const filled = level ? { low: 1, medium: 2, high: 3 }[level] : 0;
+  return [1, 2, 3].map((i) => PERSON_SVG.replace('<svg', `<svg class="${i <= filled ? 'on' : ''}"`)).join('');
+}
+
 function renderStops(train: TrainDetail): void {
   if (train.stops.length === 0) {
     detailStops.innerHTML = '<li class="stop-loading">Stop times are unavailable.</li>';
     detailMore.hidden = true;
+    detailOccupancy.hidden = true;
     return;
   }
 
   const nextIndex = train.stops.findIndex((stop) => stop.stopId === train.nextStopId);
   const atIndex = train.stops.findIndex((stop) => stop.stopId === train.atStopId);
+  // How full the train is now: the forecast for leaving the stop it is at, or the one it last left.
+  const legIndex = atIndex >= 0 ? atIndex : Math.max(0, nextIndex - 1);
+  const occupancy = train.stops[legIndex]?.occupancy;
+  detailOccupancy.hidden = false;
+  detailOccupancy.className = `occ-badge occ-${occupancy ?? 'unknown'}`;
+  detailOccupancy.title = occupancy
+    ? `${OCCUPANCY_LABEL[occupancy]} occupancy (SNCB forecast)`
+    : 'No occupancy forecast from SNCB for this part of the trip';
+  detailOccupancy.innerHTML = `${occupancyIcons(occupancy)}<span>${occupancy ? OCCUPANCY_LABEL[occupancy] : 'unknown'}</span>`;
   const focusIndex = nextIndex >= 0 ? nextIndex : atIndex >= 0 ? atIndex : 0;
   // A windowed response starts at `stopOffset`; indexes below are local to the slice.
   const offset = train.stopOffset ?? 0;
@@ -561,8 +626,8 @@ function renderStops(train: TrainDetail): void {
 
   detailStops.innerHTML = train.stops
     .slice(first, last + 1)
-    .map((stop, offset) => {
-      const index = first + offset;
+    .map((stop, i) => {
+      const index = first + i;
       const predSec = index === 0 ? stop.predDepSec : stop.predArrSec;
       const schedSec = index === 0 ? stop.schedDepSec : stop.schedArrSec;
       const time = serviceSecondsToEpoch(train.serviceDate, predSec);
@@ -572,7 +637,8 @@ function renderStops(train: TrainDetail): void {
       if (index < focusIndex) classes.push('is-past');
       if (stop.stopId === train.atStopId) classes.push('is-current');
       if (stop.stopId === train.nextStopId) classes.push('is-next');
-      if (index + offset === totalStops - 1) classes.push('is-terminal');
+      const terminus = index + offset === totalStops - 1;
+      if (terminus) classes.push('is-terminal');
       if (stop.skipped) classes.push('is-skipped');
       const badge = stop.skipped
         ? '<span class="stop-note">skipped</span>'
@@ -580,12 +646,16 @@ function renderStops(train: TrainDetail): void {
           ? `<span class="delay ${delayClass(late)}">${delayText(late)}</span>`
           : '';
       const scheduled = late >= 60 ? `<span class="stop-sched">${epochToLocalTime(sched)}</span>` : '';
+      // No forecast at the terminus: nobody boards there.
+      const occ = stop.occupancy && !terminus && !stop.skipped
+        ? `<span class="stop-occ" title="${OCCUPANCY_LABEL[stop.occupancy]} occupancy expected leaving here"><span class="occ occ-${stop.occupancy}" aria-hidden="true">${occupancyIcons(stop.occupancy)}</span></span>`
+        : '';
       return `<li class="${classes.join(' ')}">
         <span class="stop-dot" aria-hidden="true"></span>
         <span class="stop-time">${epochToLocalTime(time)}${scheduled}</span>
         <span class="stop-body">
-          <span class="stop-name">${stop.name}</span>
-          ${badge}
+          <button class="stop-name stop-link" type="button" data-stop="${escapeHtml(stop.stopId)}" title="Departures at ${escapeHtml(stop.name)}">${escapeHtml(stop.name)}</button>
+          <span class="stop-tags">${badge}${occ}</span>
         </span>
       </li>`;
     })
@@ -922,11 +992,16 @@ async function boot(): Promise<void> {
     applyFilter();
   });
   trainList.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-id]');
-    if (!button?.dataset.id) return;
-    selectTrain(button.dataset.id);
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-id], button[data-station]');
+    if (button?.dataset.station) goToStation(button.dataset.station);
+    else if (button?.dataset.id) selectTrain(button.dataset.id);
+    else return;
     filterPanel.hidden = true;
     countToggle.setAttribute('aria-expanded', 'false');
+  });
+  detailStops.addEventListener('click', (event) => {
+    const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-stop]')?.dataset.stop;
+    if (id) goToStation(id);
   });
   followButton.addEventListener('click', () => setFollowing(followId ? null : detailId));
   closeDetailButton.addEventListener('click', () => selectTrain(null));

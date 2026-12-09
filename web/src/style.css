@@ -268,6 +268,22 @@ body:not(.dark) .icon-sun {
   background: rgba(47, 111, 208, 0.12);
 }
 
+/* Station search result: a station dot instead of the train number. */
+.station-result-icon {
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border: 2px solid #5c5c5c;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.station-result .train-head {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
 .train-label {
   font-size: 12px;
   font-weight: 650;
@@ -752,9 +768,90 @@ body:not(.dark) .icon-sun {
   white-space: nowrap;
 }
 
+.stop-link {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stop-link:hover,
+.stop-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .stop-body .delay {
   flex: none;
 }
+
+.stop-tags {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Occupancy forecast: three person icons, filled up to low / medium / high. */
+.occ,
+.occ-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.occ svg {
+  width: 7px;
+  height: 10px;
+}
+
+.occ svg,
+.occ-badge svg {
+  fill: var(--muted);
+  opacity: 0.3;
+}
+
+.occ svg.on,
+.occ-badge svg.on {
+  opacity: 1;
+}
+
+.occ-low svg.on { fill: var(--ok); }
+.occ-medium svg.on { fill: var(--warn); }
+.occ-high svg.on { fill: var(--bad); }
+
+.occ-badge {
+  gap: 2px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.occ-badge[hidden] {
+  display: none;
+}
+
+.occ-badge svg {
+  width: 9px;
+  height: 13px;
+}
+
+.occ-badge span {
+  margin-left: 4px;
+}
+
+.occ-badge.occ-low { color: var(--ok); }
+.occ-badge.occ-medium { color: var(--warn); }
+.occ-badge.occ-high { color: var(--bad); }
+.occ-badge.occ-unknown { color: var(--muted); font-weight: 500; }
 
 .stop-note {
   flex: none;

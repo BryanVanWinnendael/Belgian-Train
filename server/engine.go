@@ -52,6 +52,7 @@ type StopDetail struct {
 	PredArrSec  float64 `json:"predArrSec"`
 	PredDepSec  float64 `json:"predDepSec"`
 	Skipped     bool    `json:"skipped"`
+	Occupancy   string  `json:"occupancy,omitempty"`
 }
 
 type TrainDetail struct {
@@ -275,6 +276,18 @@ func (e *Engine) viewFor(t *Trip, nowMs float64) *TrainView {
 			v.Lon, v.Lat = ptr(st.Lon), ptr(st.Lat)
 		}
 		v.Bearing = ptr(0.0)
+		// Stand on the platform track where the routed arrival (or first departure) ends.
+		if i := stopIndex(t, id); i > 0 {
+			g := e.geometry.getVia(t.Stops[i-1].StopID, t.Stops[i-1].Platform, id, t.Stops[i].Platform)
+			if n := len(g.Points); !g.Approximate && n >= 2 {
+				v.Lon, v.Lat, v.Bearing = ptr(g.Points[n-1].Lon), ptr(g.Points[n-1].Lat), ptr(bearingDeg(g.Points[n-2], g.Points[n-1]))
+			}
+		} else if i+1 < len(t.Stops) {
+			g := e.geometry.getVia(id, t.Stops[i].Platform, t.Stops[i+1].StopID, t.Stops[i+1].Platform)
+			if !g.Approximate && len(g.Points) >= 2 {
+				v.Lon, v.Lat, v.Bearing = ptr(g.Points[0].Lon), ptr(g.Points[0].Lat), ptr(bearingDeg(g.Points[0], g.Points[1]))
+			}
+		}
 		return v
 	}
 
@@ -299,7 +312,8 @@ func (e *Engine) viewFor(t *Trip, nowMs float64) *TrainView {
 		if nowMs >= arrMs || nowMs <= depMs || arrMs <= depMs {
 			continue
 		}
-		g := e.geometry.get(stop.stopID, next.stopID)
+		g := e.geometry.getVia(stop.stopID, t.Stops[stopIndex(t, stop.stopID)].Platform,
+			next.stopID, t.Stops[stopIndex(t, next.stopID)].Platform)
 		seg := &TrainSegment{FromStopID: stop.stopID, ToStopID: next.stopID, DepMs: depMs, ArrMs: arrMs,
 			GeomID: g.ID, Approximate: g.Approximate, LengthM: g.LengthM}
 		point, bearing, speed, ok := positionAt(seg, g, nowMs, e.cfg.MaxSpeedKmh)
@@ -389,7 +403,8 @@ func (e *Engine) detail(tripID string, nowMs float64, window bool) *TrainDetail 
 			name = st.Name
 		}
 		stops[i] = StopDetail{StopID: s.StopID, Name: name, SchedArrSec: s.ArrSec, SchedDepSec: s.DepSec,
-			PredArrSec: p.stops[i].predArrSec, PredDepSec: p.stops[i].predDepSec, Skipped: p.stops[i].skipped}
+			PredArrSec: p.stops[i].predArrSec, PredDepSec: p.stops[i].predDepSec, Skipped: p.stops[i].skipped,
+			Occupancy: s.Occupancy}
 	}
 	if !window {
 		return &TrainDetail{TrainView: *v, Stops: stops}

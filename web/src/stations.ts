@@ -175,7 +175,8 @@ export class StationLayer {
     this.options.panel.hidden = true;
   }
 
-  private openBoard(stationId: string, name: string): void {
+  /** Open a station's departure board (map click, search result, stop in the train detail). */
+  openBoard(stationId: string, name: string): void {
     this.close();
     this.options.onOpen();
     const panel = this.options.panel;

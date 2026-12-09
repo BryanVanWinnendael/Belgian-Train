@@ -16,7 +16,7 @@ import { dirname, extname, resolve } from 'node:path';
 import { loadConfig } from './lib/config.js';
 import { geometryCachePath } from './lib/geometry/codec.js';
 import { isRoutableRail, parseOsmXml, parseOverpassJson } from './lib/geometry/osm.js';
-import { bridgeGaps, graphFromWays, nearestNode, type RailGraph } from './lib/geometry/railGraph.js';
+import { bridgeGaps, graphFromWays, nearestNode, platformNodes, type RailGraph } from './lib/geometry/railGraph.js';
 import { loadStations } from './irail-data.js';
 
 interface Args {
@@ -148,6 +148,9 @@ async function main(): Promise<void> {
       if (index !== null) graph.stations[station.id] = index;
     }
     console.log(`snapped ${Object.keys(graph.stations).length}/${stations.size} stations within ${args.maxSnapM} m`);
+    graph.platforms = platformNodes(nodes, ways, [...stations.values()]);
+    const refs = Object.values(graph.platforms).reduce((sum, byRef) => sum + Object.keys(byRef).length, 0);
+    console.log(`platform tracks: ${refs} at ${Object.keys(graph.platforms).length} stations`);
     const ratio = Object.keys(graph.stations).length / Math.max(1, stations.size);
     if (ratio < 0.5) {
       console.warn(

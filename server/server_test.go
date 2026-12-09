@@ -94,6 +94,23 @@ func TestShortestPathPrefersCheaperRoute(t *testing.T) {
 	}
 }
 
+func TestRouteEndsOnPlatformTrack(t *testing.T) {
+	// A → junction M → B, where B has track 1 (node 2, the snapped station node) and track 2 (node 3).
+	graph := newRailGraph([][2]float64{{50, 4.0}, {50, 4.09}, {50, 4.1}, {50.0002, 4.1}},
+		[][3]float64{{0, 1, 6400}, {1, 2, 710}, {1, 3, 712}}, map[string]int{"A": 0, "B": 2})
+	graph.platforms = map[string]map[string]int{"B": {"2": 3}}
+	g := &GeometryService{cfg: &Config{GeometryMode: "auto", MaxSnapDistanceM: 300}, log: func(string, ...any) {},
+		schedule: &Schedule{Stations: map[string]Station{"A": {ID: "A", Lat: 50, Lon: 4.0}, "B": {ID: "B", Lat: 50, Lon: 4.1}}},
+		cache: map[string]*SegmentGeometry{}, graph: graph, graphLoaded: true}
+	end := func(s *SegmentGeometry) GeoPoint { return s.Points[len(s.Points)-1] }
+	if p := end(g.getVia("A", "", "B", "2")); p.Lat != 50.0002 {
+		t.Fatalf("platform 2 route ends at %v, want the track-2 node", p)
+	}
+	if got, base := g.getVia("A", "", "B", "9"), g.get("A", "B"); got != base {
+		t.Fatal("an unknown platform must fall back to the plain station route")
+	}
+}
+
 func TestGeometryCodecRoundTrip(t *testing.T) {
 	segments := []*SegmentGeometry{makeGeometry("a__b", []GeoPoint{{4.35, 50.84}, {4.4, 50.9}}, false)}
 	data, err := encodeGeometryCache(segments)
@@ -287,6 +304,10 @@ func TestFixtureServer(t *testing.T) {
 	var detail map[string]any
 	if getJSON("/api/trains/"+tripID+"?window=1", &detail) != 200 || detail["stops"] == nil || detail["stopOffset"] == nil {
 		t.Fatalf("detail: %v", detail)
+	}
+	// The fixture serves an occupancy forecast for every stop.
+	if stops, _ := detail["stops"].([]any); len(stops) == 0 || stops[0].(map[string]any)["occupancy"] == nil {
+		t.Fatalf("detail stops without occupancy: %v", detail["stops"])
 	}
 	app.hub.publish() // a diff must go out with remove as [] and positions
 	_, data, err = conn.Read(ctx)

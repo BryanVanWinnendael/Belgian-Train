@@ -18,6 +18,7 @@ type railGraph struct {
 	lat, lon  []float64
 	edgeCount int
 	stations  map[string]int
+	platforms map[string]map[string]int
 	start     []uint32
 	next      []uint32
 	weight    []float64
@@ -43,6 +44,8 @@ func loadRailGraph(path string) (*railGraph, error) {
 		Nodes    [][2]float64   `json:"nodes"`
 		Edges    [][3]float64   `json:"edges"`
 		Stations map[string]int `json:"stations"`
+		// Platforms is station id -> OSM railway:track_ref -> node on that platform track.
+		Platforms map[string]map[string]int `json:"platforms"`
 	}
 	if err := json.NewDecoder(bufio.NewReaderSize(f, 1<<20)).Decode(&raw); err != nil {
 		return nil, err
@@ -50,7 +53,17 @@ func loadRailGraph(path string) (*railGraph, error) {
 	if raw.Nodes == nil || raw.Edges == nil {
 		return nil, nil
 	}
-	return newRailGraph(raw.Nodes, raw.Edges, raw.Stations), nil
+	g := newRailGraph(raw.Nodes, raw.Edges, raw.Stations)
+	g.platforms = raw.Platforms
+	return g, nil
+}
+
+// platformNode is the node on a station's platform track, or -1 when the graph does not know it.
+func (g *railGraph) platformNode(stationID, platform string) int {
+	if node, ok := g.platforms[stationID][platform]; ok && platform != "" && node >= 0 && node < g.nodeCount() {
+		return node
+	}
+	return -1
 }
 
 func newRailGraph(nodes [][2]float64, edges [][3]float64, stations map[string]int) *railGraph {
