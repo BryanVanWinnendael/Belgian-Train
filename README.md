@@ -395,8 +395,11 @@ there). The image has a health check on `/api/health`.
 
 ### Deploy from GHCR
 
-CI pushes `ghcr.io/bryanvanwinnendael/belgian-train` after the checks pass: `latest` and
-`sha-<short>`, only from `main`, for amd64 and arm64. The image holds the code only;
+Images are built only from release branches. Push a branch named `release/<major>.<minor>.<patch>`
+(e.g. `git switch -c release/1.0.0 && git push -u origin release/1.0.0`) and, after the checks pass,
+CI pushes `ghcr.io/bryanvanwinnendael/belgian-train:1.0.0`, `:latest` and `:sha-<short>` for amd64
+and arm64, and tags the commit `v1.0.0` in git. Fixes pushed to the same branch rebuild `1.0.0` and
+`latest`; the git tag stays on the first commit. Pushes to `main` only run the checks. The image holds the code only;
 the generated data stays on the server. Copy it once from a machine that ran the `build:data` /
 `rail-graph` scripts:
 
@@ -413,7 +416,7 @@ settings from `.env`. Clone the repo on the server (or copy just `compose.yml`),
 
 ```bash
 cp .env.example .env   # set IRAIL_USER_AGENT to your own app name and contact details
-docker compose pull && docker compose up -d   # same command to update after a push to main
+docker compose pull && docker compose up -d   # same command to update after a new release branch
 ```
 
 Packages start private on GHCR. Either make it public (GitHub → Packages → belgian-train →

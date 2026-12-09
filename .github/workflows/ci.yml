@@ -16,16 +16,25 @@ jobs:
       - run: npm ci
       - run: npm run check
 
-  # Publishes ghcr.io/<owner>/<repo> after the checks pass, only from main: `latest` + `sha-<short>`.
+  # Publishes ghcr.io/<owner>/<repo> after the checks pass, only from release/<version> branches:
+  # `<version>`, `latest` and `sha-<short>`, then tags the commit v<version> in git.
   docker:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # push the v<version> git tag
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version="${GITHUB_REF_NAME#release/}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::branch must be release/<major>.<minor>.<patch>, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -38,6 +47,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
+            type=raw,value=${{ steps.version.outputs.version }}
             type=raw,value=latest
             type=sha
       - uses: docker/build-push-action@v6
@@ -49,3 +59,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # A later push to the same release branch rebuilds the image but keeps the first v<version> tag.
+      - name: Tag the release in git
+        env:
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG already exists; not moving it"
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "$TAG"
+          fi
