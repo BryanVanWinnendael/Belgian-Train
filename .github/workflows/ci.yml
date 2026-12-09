@@ -16,11 +16,10 @@ jobs:
       - run: npm ci
       - run: npm run check
 
-  # Publishes ghcr.io/<owner>/<repo> after the checks pass: `latest` + `sha-<short>` from main,
-  # `1.2.3` / `1.2` from v1.2.3 tags.
+  # Publishes ghcr.io/<owner>/<repo> after the checks pass, only from main: `latest` + `sha-<short>`.
   docker:
     needs: check
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,10 +38,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest
             type=sha
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
       - uses: docker/build-push-action@v6
         with:
           context: .

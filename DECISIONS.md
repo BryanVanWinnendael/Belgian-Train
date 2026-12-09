@@ -83,7 +83,7 @@ history before `bb898b6`).
   geojson-vt + vt-pbf (no tippecanoe), keeping only the properties the style reads. The raw GeoJSON
   endpoints refuse files over 2 MB / 5 MB.
 - **CI publishes a code-only image to GHCR.** The `docker` job runs after `check` on pushes to `main`
-  (`latest`, `sha-<short>`) and `v*` tags (semver), logging in with `GITHUB_TOKEN`. Generated data
+  only (`latest`, `sha-<short>`), logging in with `GITHUB_TOKEN`. Generated data
   (`rail-graph.json`, PMTiles, geometry cache) is too large and machine-built to bake in, so it lives
   in a mounted `data/` volume; `config/` ships in the image. Multi-arch (amd64 + arm64): both build
   stages run on `$BUILDPLATFORM` (Node builds the web bundle, Go cross-compiles a static
