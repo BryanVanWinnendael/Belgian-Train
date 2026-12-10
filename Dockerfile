@@ -28,7 +28,7 @@ COPY config ./config
 # fixtures/irail.json powers the offline demo (IRAIL_FIXTURE=fixtures/irail.json).
 COPY fixtures ./fixtures
 
-# The server writes the geometry cache and saved iRail stations/trips into ./data.
+# The server writes the geometry cache, the GTFS zip (data/gtfs) and saved iRail stations into ./data.
 RUN adduser -D -u 1000 app && mkdir -p data && chown -R app:app data
 USER app
 

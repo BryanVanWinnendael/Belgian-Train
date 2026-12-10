@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -101,7 +103,7 @@ func TestRouteEndsOnPlatformTrack(t *testing.T) {
 	graph.platforms = map[string]map[string]int{"B": {"2": 3}}
 	g := &GeometryService{cfg: &Config{GeometryMode: "auto", MaxSnapDistanceM: 300}, log: func(string, ...any) {},
 		schedule: &Schedule{Stations: map[string]Station{"A": {ID: "A", Lat: 50, Lon: 4.0}, "B": {ID: "B", Lat: 50, Lon: 4.1}}},
-		cache: map[string]*SegmentGeometry{}, graph: graph, graphLoaded: true}
+		cache:    map[string]*SegmentGeometry{}, graph: graph, graphLoaded: true}
 	end := func(s *SegmentGeometry) GeoPoint { return s.Points[len(s.Points)-1] }
 	if p := end(g.getVia("A", "", "B", "2")); p.Lat != 50.0002 {
 		t.Fatalf("platform 2 route ends at %v, want the track-2 node", p)
@@ -141,38 +143,67 @@ func TestEncodeURIComponent(t *testing.T) {
 	}
 }
 
-// TestFixtureServer boots the whole app on the fixture and checks the HTTP and WS API.
-// Regression: with station liveboards always due, running trains were never re-fetched and
-// their delays froze.
-func TestStepRefreshesRunningTrainsWhileStationsAreDue(t *testing.T) {
-	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:15", "COMPOSITION_ENABLED": "false",
-		"DATA_DIR": t.TempDir(), "LOG_LEVEL": "silent"}
-	cfg := loadConfig(findRoot(), func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-	app, err := buildApp(cfg)
+// TestGTFSTimetableAndRealtime: a tiny NMBS-style GTFS zip plus a trip update give the trip its
+// iRail station ids, label, delays (carried over stops without data), skipped stop and new platform.
+func TestGTFSTimetableAndRealtime(t *testing.T) {
+	files := map[string]string{
+		"calendar.txt":       "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\ns1,0,0,0,0,0,0,0,20260101,20271231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\ns1,20261210,1\nbus,20261210,1\n",
+		"routes.txt":         "route_id,route_short_name,route_type\nr1,IC,2\nrb,BUS,3\n",
+		"trips.txt":          "route_id,service_id,trip_id,trip_short_name\nr1,s1,t1,3033\nrb,bus,b1,9\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,platform_code,parent_station\n" +
+			"gs:nmbssncb:S8814001,Bruxelles-Midi,50.83,4.33,,\ngs:nmbssncb:8814001_3,Bruxelles-Midi,50.83,4.33,3,gs:nmbssncb:S8814001\n" +
+			"gs:nmbssncb:8813003_1,Bruxelles-Central,50.84,4.35,1,\ngs:nmbssncb:8812005_2,Bruxelles-Nord,50.86,4.36,2,\n" +
+			"gs:nmbssncb:8812005_5,Bruxelles-Nord,50.86,4.36,5,\n",
+		"stop_times.txt": "trip_id,stop_id,stop_sequence,arrival_time,departure_time\n" +
+			"t1,gs:nmbssncb:8813003_1,2,08:05:00,08:06:00\nt1,gs:nmbssncb:8814001_3,1,08:00:00,08:00:00\n" +
+			"t1,gs:nmbssncb:8812005_2,3,08:10:00,08:10:00\nb1,gs:nmbssncb:8814001_3,1,08:00:00,08:00:00\nb1,gs:nmbssncb:8812005_2,2,08:10:00,08:10:00\n",
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte(body))
+	}
+	_ = zw.Close()
+	path := filepath.Join(t.TempDir(), "nmbssncb.zip")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tt, err := loadTimetable(path, []string{"2026-12-09", "2026-12-10"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := app.feed
-	app.mu.Lock()
-	old := f.clock() - 10*60_000
-	for _, trip := range f.schedule.TripsByID {
-		trip.FetchedAtMs = old
+	if len(tt.trips) != 1 || tt.trips[0].days != 2 {
+		t.Fatalf("want only the train, on the second date: %+v", tt.trips)
 	}
-	f.lastVisit = map[string]float64{} // every station due again
-	app.mu.Unlock()
-	for i := 0; i < 2; i++ {
-		if _, err := f.step(); err != nil {
-			t.Fatal(err)
-		}
+	rt, err := parseRealtime([]byte(`{"header":{"timestamp":{"low":1796914000,"high":0,"unsigned":true}},"entity":[{"tripUpdate":{
+		"trip":{"tripId":"t1","startDate":"20261210","scheduleRelationship":0},"stopTimeUpdate":[
+		{"stopSequence":1,"stopId":"gs:nmbssncb:8814001_3","departure":{"delay":120},"scheduleRelationship":0},
+		{"stopSequence":2,"stopId":"gs:nmbssncb:8813003_1","scheduleRelationship":1},
+		{"stopSequence":3,"stopId":"gs:nmbssncb:8812005_5","scheduleRelationship":2}]}}]}`))
+	if err != nil || rt.generatedMs != 1796914000_000 {
+		t.Fatalf("realtime: %v %v", err, rt)
 	}
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	for _, trip := range f.schedule.TripsByID {
-		if trip.FetchedAtMs > old {
-			return
-		}
+	trip := tt.buildTrip(tt.trips[0], "2026-12-10", rt.trips["t1|20261210"], map[string]Station{}, 0)
+	if trip.ID != "IC3033_20261210" || trip.Label != "IC 3033" || trip.Cancelled {
+		t.Fatalf("trip: %+v", trip)
 	}
-	t.Fatal("no running train was refreshed in 2 steps")
+	s := trip.Stops
+	if s[0].StopID != "BE.NMBS.008814001" || s[0].DepDelaySec != 120 || s[0].Platform != "3" {
+		t.Fatalf("first stop: %+v", s[0])
+	}
+	if !s[1].Skipped || s[1].ArrSec != 8*3600+5*60 {
+		t.Fatalf("skipped stop: %+v", s[1])
+	}
+	if s[2].ArrDelaySec != 120 || s[2].Platform != "5" || !s[2].PlatformChanged {
+		t.Fatalf("no-data stop keeps the delay and shows the new platform: %+v", s[2])
+	}
+	// Regression: EC 9256's update named its 9258 twin, a copy not running that day.
+	twin, err := parseRealtime([]byte(`{"entity":[{"tripUpdate":{"trip":{"tripId":"gt:nmbssncb:88____:100::8400530:8814001:11:2017:20270930:T0177969132","startDate":"20261210"}}}]}`))
+	if err != nil || twin.byPattern[tripPattern("gt:nmbssncb:88____:100::8400530:8814001:11:2017:20261211")+"|20261210"] == nil {
+		t.Fatal("trip update not found through its twin's id")
+	}
 }
 
 func TestStationDeparturesListRunningTrainAtLaterStop(t *testing.T) {
@@ -237,6 +268,7 @@ func TestStationDeparturesListRunningTrainAtLaterStop(t *testing.T) {
 	}
 }
 
+// TestFixtureServer boots the whole app on the fixture and checks the HTTP and WS API.
 func TestFixtureServer(t *testing.T) {
 	root := findRoot()
 	env := map[string]string{"IRAIL_FIXTURE": "fixtures/irail.json", "DEMO_TIME": "08:15", "COMPOSITION_ENABLED": "false",

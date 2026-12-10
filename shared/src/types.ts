@@ -1,5 +1,5 @@
 export type TrainState = 'AT_STATION' | 'MOVING' | 'CANCELLED';
-/** live = api.irail.be; fixture = offline iRail-format fixture (tests, e2e, demos). */
+/** live = NMBS GTFS-RT (+ iRail extras); fixture = offline iRail-format fixture (tests, e2e, demos). */
 export type FeedMode = 'live' | 'fixture';
 
 export interface Station {
@@ -194,9 +194,23 @@ export interface IrailStatus {
   rateLimited: number;
 }
 
+/** The Go server's NMBS GTFS + GTFS-RT feed. */
+export interface FeedStatus {
+  stations: number;
+  /** Trips from 30 min ago to 3 h ahead. */
+  trips: number;
+  /** Seconds since NMBS generated the real-time data on the map; null offline or before the first poll. */
+  ageSec: number | null;
+  lastFetchMs: number | null;
+  /** Current GTFS-RT poll interval: short while someone watches, long when nobody does. */
+  pollSec: number;
+  stale: boolean;
+  errors: number;
+}
+
 export interface Health {
   mode: FeedMode;
-  irail: IrailStatus;
+  feed: FeedStatus;
   activeTrains: number;
   nowMs: number;
   ready?: boolean;

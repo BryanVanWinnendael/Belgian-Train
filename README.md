@@ -1,7 +1,8 @@
 # Live map of Belgian trains (SNCB/NMBS)
 
-Shows running SNCB/NMBS trains on an interactive map. All train data — stations,
-timetables, delays, cancellations and compositions — comes from the [iRail API](https://docs.irail.be).
+Shows running SNCB/NMBS trains on an interactive map. Timetables, delays, cancellations and
+platforms come from the NMBS/SNCB open GTFS and GTFS-RT feeds; the station list, occupancy,
+disturbances and compositions come from the [iRail API](https://docs.irail.be).
 Positions and speeds are **estimated** from the scheduled times plus the reported delays — there is no
 public train GPS feed. The UI says so in the train detail panel.
 
@@ -25,8 +26,8 @@ locomotive). Below: IC 2317 at Brussel-Noord, three coupled AM80 sets with cabs 
 
 ## Status
 
-iRail only: the server builds the timetable from iRail liveboards and vehicle journeys under one
-configurable request budget (an earlier GTFS / GTFS-RT pipeline was removed). It includes the
+The server reads the NMBS GTFS timetable once a day and polls GTFS-RT trip updates; iRail fills in
+what GTFS lacks (station names, occupancy, disturbances, compositions). It includes the
 position engine, rail-following geometry, the MapLibre + deck.gl map, search/detail/follow,
 compositions, Docker packaging and end-to-end tests.
 Decisions that are not obvious from the code are in [`DECISIONS.md`](./DECISIONS.md).
@@ -42,9 +43,9 @@ npm run check             # type-check, lint, unit + integration tests
 npm run dev               # server on :3001, web on :5173
 ```
 
-The server loads `.env` automatically when started from the repo and talks to `api.irail.be`. Trains
-appear as they are discovered: the first ones within seconds, the whole network within a few minutes
-(see [iRail feed](#iRail-feed)). For an offline demo, set:
+The server loads `.env` automatically when started from the repo. On first start it downloads the
+NMBS GTFS zip (~8 MB) into `data/gtfs/`, then shows the whole network at once
+(see [Live feed](#live-feed)). For an offline demo, set:
 
 ```dotenv
 IRAIL_FIXTURE=fixtures/irail.json
@@ -78,16 +79,16 @@ Playwright needs its browser once: `npx playwright install chromium`.
 ## Architecture
 
 ```
-api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in memory) ─> position engine ─> REST + WebSocket ─> browser
-  stations, liveboards,                          │                                       │
-  vehicles, compositions                         └─ warms rail geometry ─────────────────┘
+NMBS GTFS (daily) + GTFS-RT (30 s / 5 min) ─> feed ─> trips (in memory) ─> position engine ─> REST + WebSocket ─> browser
+api.irail.be (token bucket, IRAIL_MAX_RPS)    │                          │
+  stations, occupancy, disturbances, comps    └─ warms rail geometry ────┘
 ```
 
 - `shared/` — pure TypeScript: API types, the WebSocket decoder, service-day time maths (including
   >24:00 and DST), geometry, and the `positionAt` interpolation the browser animates with. The Go
   server has its own copy of the types, encoder and `positionAt`; keep them in step.
-- `server/` — Go, standard library plus one WebSocket package. The iRail client (rate limit,
-  User-Agent, 429 backoff), the feed scheduler that turns liveboards and vehicle journeys into trips,
+- `server/` — Go, standard library plus one WebSocket package. The GTFS / GTFS-RT feed that turns the timetable and trip
+  updates into trips, the iRail client (rate limit, User-Agent, 429 backoff),
   the position engine, geometry (OSM graph → straight fallback), compositions, REST and a WebSocket
   that sends a snapshot on connect and diffs once per second. About 60 MB resident on live data,
   ~43 MB once the rail graph is unloaded (numbers in `docs/PERFORMANCE.md`).
@@ -97,28 +98,26 @@ api.irail.be ─> token bucket (IRAIL_MAX_RPS) ─> iRail feed ─> trips (in me
   changes; positions, trails and camera follow are animated locally at the display refresh rate.
 - `fixtures/` — `irail.json`, a hand-written offline iRail stand-in (5 stations, 6 trips, a delay and
   a cancellation), and a synthetic OSM rail extract.
-- `data/` — rail graph, geometry cache, saved iRail stations/trips and composition cache (gitignored).
+- `data/` — rail graph, geometry cache, GTFS zip, saved iRail stations and composition cache (gitignored).
 
-## iRail feed
+## Live feed
 
-There is no full timetable download, so the server builds one from iRail, **one request at a time**
-through a single token bucket shared with the composition fetcher:
+Train data comes from the NMBS/SNCB open GTFS feed (`GTFS_BASE_URL`, no key needed):
 
-- **Liveboards** (`/v1/liveboard`) of Belgian stations discover departing trains. The station that has
-  waited longest, weighted by how busy it is, goes first; none is read more than once a minute.
-- **Vehicles** (`/v1/vehicle`) give each new train's full stop list with per-stop delays and
-  cancellations. Newly discovered trains are fetched earliest-departure first.
-- **Refreshes**: when nothing new is waiting, the running (or about-to-depart) train with the oldest
-  data is fetched again, at most once a minute per train.
+- **Timetable** (`/static`, an ~8 MB zip): downloaded to `data/gtfs/nmbssncb.zip` when it is older
+  than 20 h, and parsed once per Brussels day (~0.5 s). Trains running from 30 min ago to 3 h ahead
+  are kept in memory. Buses and replacement services are skipped.
+- **Trip updates** (`/rt/trip-update`, ~1 MB JSON): polled **every 30 s while someone has the map
+  open, every 5 min otherwise**, with `If-None-Match`, so an unchanged feed costs nothing. They give
+  per-stop delays, skipped stops, cancellations and platform changes. A stop without an update keeps
+  the delay of the stop before it.
+- **iRail** stays for what GTFS lacks: the station list (`/v1/stations`, saved for 7 days in
+  `data/irail-stations.json`; GTFS names are abbreviated), occupancy (`/v1/vehicle`, fetched only when
+  you open a train, cached 5 min), disturbances and compositions. These share one token bucket
+  (`IRAIL_MAX_RPS`).
 
-`IRAIL_MAX_RPS` (default 2, capped at iRail's documented 3 requests/second) is the accuracy knob:
-higher means every loop is shorter, so delays are fresher and new trains appear sooner; lower is
-gentler on iRail but the data gets older. The health pill shows how old the oldest running train's
-data is (`iRail live · ≤N min old`); its tooltip shows trips, stations, the request rate and the
-liveboard cycle. A `429` pauses every request for the `Retry-After` period.
-
-In live mode the station list and known trips are saved to `data/irail-stations.json` and
-`data/irail-trips.json`, so a restart shows trains immediately and only refreshes them.
+The health pill shows how old the trip updates are (`data 25s old`, or `live data stale` after
+3 minutes plus a poll interval); its tooltip shows the poll interval, trips and stations.
 
 The WebSocket payloads are small: a snapshot on connect and then only changed trains. The client
 derives its clock offset from `serverNowMs`, so a slow browser clock does not move trains.
@@ -186,9 +185,8 @@ Clicking a station opens its departure board where the train detail panel sits (
 bottom sheet on phones): scheduled time with the delay under it, destination, train and platform
 (highlighted when changed), up to 60 departures, soonest first, refreshed every 30 s while open.
 Trains ending at the station are left out, as on a real board. It comes from
-`GET /api/stations/{id}/departures`, built from the trips the server already polls, so it makes no
-extra iRail requests. A train only appears once the server has found it on a liveboard, usually
-within the hour before it calls; platforms show once its vehicle data has been fetched. Trains
+`GET /api/stations/{id}/departures`, built from the trips the server already has, so it makes no
+extra requests. It covers the next 3 hours, with GTFS platforms (changes come from GTFS-RT). Trains
 already on the map are clickable and open their detail panel.
 
 ## Disturbances (iRail)
@@ -293,7 +291,8 @@ are only valid for the graph they were computed on. Only `railway=rail` is route
 ends within 50 m of another component are linked (the count is printed as "gap links"). Metro, tram,
 light rail, yards, sidings, spurs and abandoned lines are excluded from the graph (but kept in
 `rail-lines.geojson` for drawing). After a new graph, `npm run build:geometry` re-routes every
-station pair of the trips in `data/irail-trips.json` ahead of time.
+station pair of the trips in `data/irail-trips.json` ahead of time. The GTFS server no longer writes
+that file, so without an old copy the cache simply warms up as trains run.
 
 ### Diagnose one corridor
 
@@ -348,6 +347,7 @@ Attribution for each source is added through the MapLibre source's `attribution`
 
 Copy `.env.example` to `.env`; every variable is documented there. The important groups:
 
+- **GTFS** — `GTFS_BASE_URL` (NMBS open-data feed; override for a mirror).
 - **iRail** — `IRAIL_MAX_RPS` (default 2, max 3), `IRAIL_USER_AGENT` (required by iRail: app,
   website and contact), `IRAIL_BASE_URL` and `IRAIL_FIXTURE` for offline mode.
 - **Clock** — `DEMO_TIME` is dev-only; leave it empty in production.
@@ -361,11 +361,10 @@ Copy `.env.example` to `.env`; every variable is documented there. The important
 
 ### Known limits
 
-- iRail has no bulk timetable, so after a cold start (no `data/irail-*.json`) the map fills up over
-  the first liveboard cycle: roughly the number of Belgian stations divided by the request rate.
-- Vehicle ids are `BE.NMBS.<type><number>`; the service date of a train found on a liveboard shortly
-  after midnight is guessed as the previous day and corrected by the vehicle response.
-- Buses and other replacement services on liveboards are ignored.
+- Trains that GTFS-RT adds but the timetable does not know (a handful per day) are not shown.
+- GTFS-RT also publishes alerts, but disturbances still come from iRail, which has the same NMBS text.
+- Delays are at most one poll interval old (30 s with a viewer, 5 min without), plus NMBS's own lag.
+- Buses and other replacement services are ignored.
 - The browser only calls same-origin `/api` and `/ws`; it never talks to iRail directly.
 
 ## Production

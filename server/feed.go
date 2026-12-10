@@ -2,18 +2,20 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Mirrors scripts/lib/irail/feed.ts and types.ts. Feed state is guarded by app.mu; HTTP
-// requests and geometry warm-up run without it.
+// Trips come from the NMBS GTFS timetable plus GTFS-RT (live) or from the offline iRail fixture.
+// Feed state is guarded by app.mu; downloads and geometry warm-up run without it.
 
 type TripStop struct {
 	StopID      string  `json:"stopId"`
@@ -22,7 +24,7 @@ type TripStop struct {
 	ArrDelaySec float64 `json:"arrDelaySec"`
 	DepDelaySec float64 `json:"depDelaySec"`
 	Skipped     bool    `json:"skipped"`
-	// Platform is "" when iRail does not know it; PlatformChanged when it differs from the plan.
+	// Platform is "" when unknown; PlatformChanged when it differs from the plan.
 	Platform        string `json:"platform,omitempty"`
 	PlatformChanged bool   `json:"platformChanged,omitempty"`
 	// Occupancy is SNCB's forecast when leaving the stop: low, medium, high, or "" when unknown.
@@ -66,26 +68,14 @@ type stationWithImportance struct {
 	Importance float64 `json:"importance"`
 }
 
-type pendingVehicle struct {
-	vehicle     string
-	serviceDate string
-	depMs       float64
-	addedMs     float64
-}
-
-var discoveryStationRe = regexp.MustCompile(`^BE\.NMBS\.0088`)
-
 const (
-	stationRevisitMs = 60_000.0
-	tripRefreshMs    = 60_000.0
-	soonMs           = 30 * 60_000.0
 	finishedKeepMs   = 30 * 60_000.0
-	pendingKeepMs    = 3 * 3600_000.0
-	missingRetryMs   = 30 * 60_000.0
-	saveEveryMs      = 5 * 60_000.0
+	lookAheadMs      = 3 * 3600_000.0 // trips starting this soon are on the map and station boards
 	stationsMaxAgeMs = 7 * 24 * 3600_000.0
-	idleMs           = 1000
 	staleAfterSec    = 180.0
+	// GTFS-RT is one ~1 MB request for every train: often while someone watches, rarely otherwise.
+	rtPollActive = 30 * time.Second
+	rtPollIdle   = 5 * time.Minute
 )
 
 func tripIDOf(vehicle, serviceDate string) string {
@@ -125,25 +115,34 @@ func tripWindow(t *Trip) (float64, float64) {
 
 type Feed struct {
 	mu        *sync.Mutex
-	client    *IrailClient
+	client    *IrailClient // station list; fixture trips
+	http      *http.Client // GTFS
+	gtfsURL   string
 	mode      string
 	clock     func() float64
 	dataDir   string
 	persist   bool
 	log, warn func(string, ...any)
 	geometry  *GeometryService // nil = no hooks
+	wanted    func() bool      // someone has the map open: poll GTFS-RT often
 
 	schedule      *Schedule
-	lastVisit     map[string]float64
 	importance    map[string]float64
-	pending       map[string]*pendingVehicle
-	pendingOrder  []string // insertion order for ties, like a JS Map
-	resolved      map[string]float64
 	byDate        map[string][]*Trip
-	steps         int
-	lastPruneMs   float64
-	lastSaveMs    float64
 	stationsReady bool
+
+	// Live mode. timetable, pollEvery, rtFetchMs, rtGeneratedMs and errors are read under mu;
+	// the rest belongs to the feed goroutine.
+	timetable     *gtfsTimetable
+	timetableDay  string
+	retryAt       time.Time
+	rt            *realtime
+	rtETag        string
+	lastPoll      time.Time
+	pollEvery     time.Duration
+	rtFetchMs     float64
+	rtGeneratedMs float64
+	errors        int
 
 	stopCh chan struct{}
 	done   chan struct{}
@@ -153,13 +152,13 @@ func newFeed(mu *sync.Mutex, client *IrailClient, mode string, clock func() floa
 	schedule *Schedule, log, warn func(string, ...any)) *Feed {
 	return &Feed{
 		mu: mu, client: client, mode: mode, clock: clock, dataDir: dataDir, persist: persist, log: log, warn: warn,
-		schedule: schedule, lastVisit: map[string]float64{}, importance: map[string]float64{},
-		pending: map[string]*pendingVehicle{}, resolved: map[string]float64{},
+		schedule: schedule, importance: map[string]float64{}, pollEvery: rtPollIdle,
+		http: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
 // ready, tripsFor and importanceOf expect app.mu to be held.
-func (f *Feed) ready() bool { return f.stationsReady }
+func (f *Feed) ready() bool { return f.stationsReady && (f.mode != "live" || f.timetable != nil) }
 
 func (f *Feed) tripsFor(serviceDate string) []*Trip {
 	if f.byDate == nil {
@@ -182,11 +181,6 @@ type savedStations struct {
 	Stations  []stationWithImportance `json:"stations"`
 }
 
-type savedTrips struct {
-	SavedAtMs float64 `json:"savedAtMs"`
-	Trips     []*Trip `json:"trips"`
-}
-
 func readJSON(path string, v any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -195,7 +189,13 @@ func readJSON(path string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// loadStations reads the station list (persisted copy when fresh), then saved trips.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// loadStations reads iRail's station list (English names, the ids the rail graph uses), from the
+// saved copy while it is under a week old.
 func (f *Feed) loadStations() error {
 	file := filepath.Join(f.dataDir, "irail-stations.json")
 	var stations []stationWithImportance
@@ -214,6 +214,13 @@ func (f *Feed) loadStations() error {
 			for _, s := range parseStations(res.body) {
 				stations = append(stations, stationWithImportance{Station: s})
 			}
+			if f.persist {
+				if data, err := json.Marshal(savedStations{SavedAtMs: wallClock(), Stations: stations}); err == nil {
+					if err := writeFileAtomic(file, data); err != nil {
+						f.warn("irail: could not save %s: %v", file, err)
+					}
+				}
+			}
 		} else if fileExists(file) {
 			// A stale list beats no map at all.
 			var saved savedStations
@@ -230,120 +237,70 @@ func (f *Feed) loadStations() error {
 	defer f.mu.Unlock()
 	for _, s := range stations {
 		f.schedule.addStation(s.Station)
-		if s.Importance != 0 {
-			f.importance[s.ID] = s.Importance
-		}
 	}
 	f.stationsReady = true
-	if f.persist {
-		f.loadTrips()
-	}
-	rps := "unlimited"
-	if r := f.client.requestsPerSec(); r > 0 {
-		rps = fmtNum(r)
-	}
-	f.log("irail: %d stations, %d polled, %d saved trips, %s req/s",
-		len(f.schedule.Stations), len(f.discoveryStations()), len(f.schedule.TripsByID), rps)
+	f.log("irail: %d stations", len(f.schedule.Stations))
 	return nil
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-func (f *Feed) loadTrips() {
-	file := filepath.Join(f.dataDir, "irail-trips.json")
-	if !fileExists(file) {
-		return
-	}
-	var saved savedTrips
-	if err := readJSON(file, &saved); err != nil {
-		f.warn("irail: ignoring %s: %v", file, err)
-		return
-	}
+// loadVehicles (fixture/demo) fetches each vehicle for yesterday and today.
+func (f *Feed) loadVehicles(vehicles []string) error {
 	now := f.clock()
-	dates := relevantServiceDates(now)
-	for _, t := range saved.Trips {
-		if t == nil || len(t.Stops) == 0 || (t.ServiceDate != dates[0] && t.ServiceDate != dates[1]) {
-			continue
+	for _, date := range relevantServiceDates(now) {
+		for _, vehicle := range vehicles {
+			res, err := f.client.get("/v1/vehicle", map[string]string{"id": "BE.NMBS." + vehicle, "date": irailDate(date)})
+			if err != nil {
+				return err
+			}
+			parsed := parseVehicle(res.body)
+			if parsed == nil {
+				continue
+			}
+			trip := tripFromVehicle(parsed, now)
+			f.mu.Lock()
+			for _, s := range parsed.stops {
+				if _, ok := f.schedule.Stations[s.station.ID]; !ok {
+					f.schedule.addStation(s.station)
+				}
+			}
+			f.mu.Unlock()
+			if f.geometry != nil {
+				f.geometry.warmTrip(trip)
+			}
+			f.mu.Lock()
+			f.schedule.TripsByID[trip.ID] = trip
+			f.mu.Unlock()
 		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, t := range f.schedule.TripsByID {
 		if _, end := tripWindow(t); end+finishedKeepMs < now {
-			continue
+			delete(f.schedule.TripsByID, id)
 		}
-		f.schedule.TripsByID[t.ID] = t
 	}
 	f.byDate = nil
-}
-
-func (f *Feed) save() error {
-	f.mu.Lock()
-	if !f.persist || !f.stationsReady {
-		f.mu.Unlock()
-		return nil
-	}
-	now := wallClock()
-	stations := savedStations{SavedAtMs: now, Stations: make([]stationWithImportance, 0, len(f.schedule.stationOrder))}
-	for _, id := range f.schedule.stationOrder {
-		stations.Stations = append(stations.Stations, stationWithImportance{Station: f.schedule.Stations[id], Importance: f.importance[id]})
-	}
-	trips := savedTrips{SavedAtMs: now, Trips: make([]*Trip, 0, len(f.schedule.TripsByID))}
 	for _, t := range f.schedule.TripsByID {
-		trips.Trips = append(trips.Trips, t)
+		for _, s := range t.Stops {
+			f.importance[s.StopID]++
+		}
 	}
-	stationData, err1 := json.Marshal(stations)
-	tripData, err2 := json.Marshal(trips) // trips are immutable once published
-	f.lastSaveMs = now
-	f.mu.Unlock()
-	if err1 != nil {
-		return err1
-	}
-	if err2 != nil {
-		return err2
-	}
-	if err := writeFileAtomic(filepath.Join(f.dataDir, "irail-stations.json"), stationData); err != nil {
-		return err
-	}
-	return writeFileAtomic(filepath.Join(f.dataDir, "irail-trips.json"), tripData)
-}
-
-func (f *Feed) trySave() {
-	if err := f.save(); err != nil {
-		f.warn("irail: could not save state: %v", err)
-	}
+	return nil
 }
 
 func (f *Feed) start() {
-	if f.stopCh != nil {
+	if f.mode != "live" || f.stopCh != nil {
 		return
 	}
-	f.stopCh = make(chan struct{})
-	f.done = make(chan struct{})
+	f.stopCh, f.done = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(f.done)
 		for {
-			worked, err := f.step()
-			if err != nil {
-				f.warn("irail: %v", err)
-			}
+			f.liveStep()
 			select {
 			case <-f.stopCh:
 				return
-			default:
-			}
-			// The token bucket paces live requests; fixtures have no limiter.
-			if !worked || f.client.limiter == nil {
-				select {
-				case <-f.stopCh:
-					return
-				case <-time.After(idleMs * time.Millisecond):
-				}
-			}
-			f.mu.Lock()
-			due := wallClock()-f.lastSaveMs > saveEveryMs
-			f.mu.Unlock()
-			if due {
-				f.trySave()
+			case <-time.After(5 * time.Second):
 			}
 		}
 	}()
@@ -354,224 +311,174 @@ func (f *Feed) stop() {
 		close(f.stopCh)
 		<-f.done
 	}
-	f.trySave()
 }
 
-// warmUp (fixture/demo start) reads every liveboard once and fetches every vehicle found.
-func (f *Feed) warmUp() error {
+func (f *Feed) failed(what string, err error) {
+	f.warn("gtfs: %s: %v", what, err)
 	f.mu.Lock()
-	stations := f.discoveryStations()
+	f.errors++
 	f.mu.Unlock()
-	for _, id := range stations {
-		if err := f.visitStation(id); err != nil {
-			return err
+}
+
+// liveStep loads the timetable once per service day and polls GTFS-RT while it is due.
+func (f *Feed) liveStep() {
+	now := f.clock()
+	if today := brusselsDate(now); f.timetableDay != today && time.Now().After(f.retryAt) {
+		if err := f.loadTimetable(now); err != nil {
+			f.failed("timetable", err)
+			f.retryAt = time.Now().Add(5 * time.Minute)
+		} else {
+			f.timetableDay, f.lastPoll = today, time.Time{}
 		}
 	}
-	for {
-		f.mu.Lock()
-		empty := len(f.pending) == 0
-		f.mu.Unlock()
-		if empty {
-			break
-		}
-		if err := f.fetchPending(); err != nil {
-			return err
+	if f.timetable == nil {
+		return
+	}
+	every := rtPollIdle
+	if f.wanted == nil || f.wanted() {
+		every = rtPollActive
+	}
+	f.mu.Lock()
+	f.pollEvery = every
+	f.mu.Unlock()
+	if time.Since(f.lastPoll) < every {
+		return
+	}
+	f.lastPoll = time.Now()
+	if err := f.pollRealtime(); err != nil {
+		f.failed("realtime", err) // trains keep the last known delays
+	}
+	f.rebuild(f.clock())
+}
+
+func (f *Feed) loadTimetable(now float64) error {
+	path, err := downloadTimetable(f.http, f.gtfsURL, f.dataDir, f.warn)
+	if err != nil {
+		return err
+	}
+	started := time.Now()
+	dates := relevantServiceDates(now)
+	tt, err := loadTimetable(path, dates)
+	if err != nil {
+		return err
+	}
+	// Busy stations draw bigger: today's train stops per station.
+	importance := map[string]float64{}
+	for _, t := range tt.trips {
+		if t.days&2 != 0 {
+			for _, st := range t.times {
+				importance[tt.stops[st.stop].station]++
+			}
 		}
 	}
 	f.mu.Lock()
-	f.prune(f.clock())
+	f.timetable, f.importance = tt, importance
+	f.mu.Unlock()
+	f.log("gtfs: %d trains on %s (%.0f ms)", len(tt.trips), strings.Join(dates, ", "), msSince(started))
+	return nil
+}
+
+func (f *Feed) pollRealtime() error {
+	req, _ := http.NewRequest(http.MethodGet, f.gtfsURL+"/rt/trip-update", nil)
+	if f.rtETag != "" {
+		req.Header.Set("If-None-Match", f.rtETag)
+	}
+	res, err := f.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotModified {
+		f.mu.Lock()
+		f.rtFetchMs = f.clock()
+		f.mu.Unlock()
+		return nil
+	}
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		return err
+	}
+	rt, err := parseRealtime(data)
+	if err != nil {
+		return err
+	}
+	f.rt, f.rtETag = rt, res.Header.Get("ETag")
+	f.mu.Lock()
+	f.rtFetchMs, f.rtGeneratedMs = f.clock(), rt.generatedMs
 	f.mu.Unlock()
 	return nil
 }
 
-// step makes one request. Returns false when nothing was due.
-func (f *Feed) step() (bool, error) {
+// rebuild replaces the trips with those running from 30 min ago to 3 h ahead, with live data.
+func (f *Feed) rebuild(now float64) {
+	tt, rt := f.timetable, f.rt
+	fetchedAt := now
+	if rt != nil {
+		fetchedAt = rt.generatedMs
+	}
 	f.mu.Lock()
-	now := f.clock()
-	if now-f.lastPruneMs > 60_000 {
-		f.prune(now)
-	}
-	f.steps++
-	// Every other request refreshes the running train with the oldest data. Without this, one of
-	// ~550 station liveboards was nearly always due and running trains kept hours-old delays.
-	if f.steps%2 == 0 {
-		if stale := f.stalestTrip(now); stale != nil {
-			f.mu.Unlock()
-			return true, f.fetchVehicle(stale.Vehicle, stale.ServiceDate, "")
-		}
-	}
-	discoverFirst := len(f.pending) < 10 || f.steps%4 == 1
-	station := ""
-	if discoverFirst {
-		station = f.nextStation(now)
-	}
-	hasPending := len(f.pending) > 0
-	var stale *Trip
-	if station == "" && !hasPending {
-		stale = f.stalestTrip(now)
-		if stale == nil && !discoverFirst {
-			station = f.nextStation(now)
+	next := map[string]*Trip{}
+	var changed []*Trip
+	for d, date := range tt.dates {
+		baseMs := serviceDateBase(date) * 1000
+		compact := strings.ReplaceAll(date, "-", "")
+		for _, gt := range tt.trips {
+			if gt.days&(1<<d) == 0 {
+				continue
+			}
+			startMs := baseMs + float64(gt.times[0].dep)*1000
+			endMs := baseMs + float64(gt.times[len(gt.times)-1].arr)*1000
+			if startMs > now+lookAheadMs || endMs+maxDelaySec*1000+finishedKeepMs < now {
+				continue
+			}
+			for _, st := range gt.times {
+				id := tt.stops[st.stop].station
+				if _, ok := f.schedule.Stations[id]; !ok {
+					if s, ok := tt.stations[id]; ok {
+						f.schedule.addStation(s)
+					}
+				}
+			}
+			var u *rtTripUpdate
+			if rt != nil {
+				u = rt.trips[gt.id+"|"+compact]
+				if u == nil {
+					u = rt.byPattern[tripPattern(gt.id)+"|"+compact]
+				}
+			}
+			trip := tt.buildTrip(gt, date, u, f.schedule.Stations, fetchedAt)
+			if _, end := tripWindow(trip); end+finishedKeepMs < now {
+				continue
+			}
+			if _, dup := next[trip.ID]; dup {
+				continue
+			}
+			next[trip.ID] = trip
+			if prev := f.schedule.TripsByID[trip.ID]; prev == nil || routeKey(prev) != routeKey(trip) {
+				changed = append(changed, trip)
+			}
 		}
 	}
 	f.mu.Unlock()
-	switch {
-	case station != "":
-		return true, f.visitStation(station)
-	case hasPending:
-		return true, f.fetchPending()
-	case stale != nil:
-		return true, f.fetchVehicle(stale.Vehicle, stale.ServiceDate, "")
-	}
-	return false, nil
-}
-
-func (f *Feed) discoveryStations() []string {
-	var out []string
-	for _, id := range f.schedule.stationOrder {
-		if discoveryStationRe.MatchString(id) {
-			out = append(out, id)
+	if f.geometry != nil {
+		for _, t := range changed {
+			f.geometry.warmTrip(t)
 		}
-	}
-	return out
-}
-
-func (f *Feed) nextStation(now float64) string {
-	best, bestScore := "", -1.0
-	for _, id := range f.discoveryStations() {
-		visited, seen := f.lastVisit[id]
-		if seen && now-visited < stationRevisitMs {
-			continue
-		}
-		// Never-visited stations go first, busy ones before quiet ones.
-		waited := 1e12
-		if seen {
-			waited = now - visited
-		}
-		if score := waited * (1 + math.Sqrt(f.importance[id])); score > bestScore {
-			best, bestScore = id, score
-		}
-	}
-	return best
-}
-
-func (f *Feed) visitStation(stationID string) error {
-	f.mu.Lock()
-	now := f.clock()
-	f.lastVisit[stationID] = now
-	f.mu.Unlock()
-	res, err := f.client.get("/v1/liveboard", map[string]string{"id": stationID, "arrdep": "departure"})
-	if err != nil {
-		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, d := range parseLiveboard(res.body) {
-		depMs := d.time * 1000
-		// A departure shortly after midnight usually belongs to a train that started the day before.
-		serviceDate := brusselsDate(depMs - 3*3600_000)
-		key := tripIDOf(d.vehicle, serviceDate)
-		if _, ok := f.schedule.TripsByID[key]; ok {
-			continue
-		}
-		if _, ok := f.pending[key]; ok {
-			continue
-		}
-		if retry, ok := f.resolved[key]; ok && retry > now {
-			continue
-		}
-		f.pending[key] = &pendingVehicle{vehicle: d.vehicle, serviceDate: serviceDate, depMs: depMs, addedMs: now}
-		f.pendingOrder = append(f.pendingOrder, key)
-	}
-	return nil
-}
-
-func (f *Feed) deletePending(key string) {
-	delete(f.pending, key)
-	for i, k := range f.pendingOrder {
-		if k == key {
-			f.pendingOrder = append(f.pendingOrder[:i], f.pendingOrder[i+1:]...)
-			break
+	if f.geometry != nil {
+		for id, prev := range f.schedule.TripsByID {
+			if t := next[id]; t == nil || routeKey(prev) != routeKey(t) {
+				f.geometry.forgetTrip(id)
+			}
 		}
 	}
-}
-
-func (f *Feed) fetchPending() error {
-	f.mu.Lock()
-	var best *pendingVehicle
-	bestKey := ""
-	for _, key := range f.pendingOrder {
-		if entry := f.pending[key]; best == nil || entry.depMs < best.depMs {
-			best, bestKey = entry, key
-		}
-	}
-	if best == nil {
-		f.mu.Unlock()
-		return nil
-	}
-	f.deletePending(bestKey)
-	f.mu.Unlock()
-	return f.fetchVehicle(best.vehicle, best.serviceDate, bestKey)
-}
-
-func (f *Feed) stalestTrip(now float64) *Trip {
-	var best *Trip
-	for _, t := range f.schedule.TripsByID {
-		if now-t.FetchedAtMs < tripRefreshMs {
-			continue
-		}
-		start, end := tripWindow(t)
-		if start-soonMs > now || end < now {
-			continue
-		}
-		if best == nil || t.FetchedAtMs < best.FetchedAtMs || (t.FetchedAtMs == best.FetchedAtMs && t.ID < best.ID) {
-			best = t
-		}
-	}
-	return best
-}
-
-func (f *Feed) fetchVehicle(vehicle, serviceDate, pendingKey string) error {
-	now := f.clock()
-	res, err := f.client.get("/v1/vehicle", map[string]string{"id": "BE.NMBS." + vehicle, "date": irailDate(serviceDate)})
-	if err != nil {
-		return err
-	}
-	parsed := parseVehicle(res.body)
-	f.mu.Lock()
-	if parsed == nil {
-		if pendingKey != "" {
-			f.resolved[pendingKey] = now + missingRetryMs
-		}
-		// A known trip that disappeared keeps its last data until it is pruned.
-		if known := f.schedule.TripsByID[tripIDOf(vehicle, serviceDate)]; known != nil {
-			known.FetchedAtMs = now
-		}
-		f.mu.Unlock()
-		return nil
-	}
-	trip := tripFromVehicle(parsed, now)
-	if pendingKey != "" && pendingKey != trip.ID {
-		f.resolved[pendingKey] = now + pendingKeepMs
-	}
-	for _, s := range parsed.stops {
-		if _, ok := f.schedule.Stations[s.station.ID]; !ok {
-			f.schedule.addStation(s.station)
-		}
-	}
-	previous := f.schedule.TripsByID[trip.ID]
-	changed := previous == nil || routeKey(previous) != routeKey(trip)
-	f.mu.Unlock()
-	if changed && f.geometry != nil {
-		f.geometry.warmTrip(trip)
-	}
-	f.mu.Lock()
-	f.schedule.TripsByID[trip.ID] = trip
-	if previous != nil && changed && f.geometry != nil {
-		f.geometry.forgetTrip(trip.ID)
-	}
+	f.schedule.TripsByID = next
 	f.byDate = nil
-	f.mu.Unlock()
-	return nil
 }
 
 func routeKey(t *Trip) string {
@@ -582,109 +489,33 @@ func routeKey(t *Trip) string {
 	return strings.Join(ids, "|")
 }
 
-func (f *Feed) prune(now float64) {
-	f.lastPruneMs = now
-	dates := relevantServiceDates(now)
-	removed := 0
-	for id, t := range f.schedule.TripsByID {
-		if _, end := tripWindow(t); (t.ServiceDate == dates[0] || t.ServiceDate == dates[1]) && end+finishedKeepMs >= now {
-			continue
-		}
-		delete(f.schedule.TripsByID, id)
-		if f.geometry != nil {
-			f.geometry.forgetTrip(id)
-		}
-		removed++
-	}
-	if removed > 0 {
-		f.byDate = nil
-	}
-	for _, key := range append([]string(nil), f.pendingOrder...) {
-		if now-f.pending[key].addedMs > pendingKeepMs {
-			f.deletePending(key)
-		}
-	}
-	for key, retry := range f.resolved {
-		if retry < now {
-			delete(f.resolved, key)
-		}
-	}
-	// Busy stations get polled more often; counts from today's known trips.
-	if len(f.schedule.TripsByID) > 0 {
-		counts := map[string]float64{}
-		for _, t := range f.schedule.TripsByID {
-			for _, s := range t.Stops {
-				counts[s.StopID]++
-			}
-		}
-		for id, c := range counts {
-			counts[id] = math.Max(c, f.importance[id])
-		}
-		f.importance = counts
-	}
-}
-
-type IrailStatus struct {
-	RequestsPerSec      float64  `json:"requestsPerSec"`
-	Stations            int      `json:"stations"`
-	Trips               int      `json:"trips"`
-	OldestRunningAgeSec *float64 `json:"oldestRunningAgeSec"`
-	DiscoveryCycleSec   *float64 `json:"discoveryCycleSec"`
-	LastFetchMs         *float64 `json:"lastFetchMs"`
-	AgeSec              *float64 `json:"ageSec"`
-	Stale               bool     `json:"stale"`
-	Errors              int      `json:"errors"`
-	RateLimited         int      `json:"rateLimited"`
+type FeedStatus struct {
+	Stations int `json:"stations"`
+	Trips    int `json:"trips"`
+	// Seconds since NMBS generated the real-time data on the map; null before the first poll.
+	AgeSec      *float64 `json:"ageSec"`
+	LastFetchMs *float64 `json:"lastFetchMs"`
+	PollSec     float64  `json:"pollSec"`
+	Stale       bool     `json:"stale"`
+	Errors      int      `json:"errors"`
 }
 
 func ptr[T any](v T) *T { return &v }
 
 // status expects app.mu to be held.
-func (f *Feed) status() IrailStatus {
-	now := f.clock()
-	stats := f.client.snapshotStats()
-	var oldest *float64
-	for _, t := range f.schedule.TripsByID {
-		start, end := tripWindow(t)
-		if start > now || end < now {
-			continue
-		}
-		if age := (now - t.FetchedAtMs) / 1000; oldest == nil || age > *oldest {
-			oldest = ptr(age)
-		}
+func (f *Feed) status() FeedStatus {
+	s := FeedStatus{Stations: len(f.schedule.Stations), Trips: len(f.schedule.TripsByID),
+		PollSec: f.pollEvery.Seconds(), Errors: f.errors}
+	if f.mode != "live" {
+		return s
 	}
-	var cycle *float64
-	polled := f.discoveryStations()
-	if len(polled) > 0 {
-		all := true
-		longest := math.Inf(-1)
-		for _, id := range polled {
-			v, ok := f.lastVisit[id]
-			if !ok {
-				all = false
-				break
-			}
-			longest = math.Max(longest, (now-v)/1000)
-		}
-		if all {
-			cycle = ptr(jsRound(longest))
-		}
+	if f.rtGeneratedMs > 0 {
+		s.AgeSec = ptr(jsRound(math.Max(0, f.clock()-f.rtGeneratedMs) / 1000))
 	}
-	var age *float64
-	if stats.lastFetchMs != nil {
-		age = ptr(math.Max(0, (now-*stats.lastFetchMs)/1000))
+	if f.rtFetchMs > 0 {
+		s.LastFetchMs = ptr(f.rtFetchMs)
 	}
-	s := IrailStatus{
-		RequestsPerSec: f.client.requestsPerSec(), Stations: len(f.schedule.Stations), Trips: len(f.schedule.TripsByID),
-		DiscoveryCycleSec: cycle, LastFetchMs: stats.lastFetchMs,
-		Stale:  f.mode == "live" && (age == nil || *age > staleAfterSec),
-		Errors: stats.errors, RateLimited: stats.rateLimited,
-	}
-	if oldest != nil {
-		s.OldestRunningAgeSec = ptr(jsRound(*oldest))
-	}
-	if age != nil {
-		s.AgeSec = ptr(jsRound(*age))
-	}
+	// Idle polling is slow on purpose; only call it stale past the current interval plus slack.
+	s.Stale = s.AgeSec == nil || *s.AgeSec > staleAfterSec+s.PollSec
 	return s
 }

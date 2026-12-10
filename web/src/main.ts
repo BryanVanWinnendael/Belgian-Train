@@ -1054,19 +1054,15 @@ async function refreshHealth(): Promise<void> {
       if (loading.isConnected) loading.textContent = 'Loading the timetable…';
       return;
     }
-    const irail = health.irail;
+    const feed = health.feed;
     if (health.mode === 'fixture') {
       freshnessPill.textContent = 'offline fixture';
-    } else if (irail.stale) {
-      freshnessPill.textContent = `iRail stale (${Math.round(irail.ageSec ?? 0)}s)`;
+    } else if (feed.stale) {
+      freshnessPill.textContent = feed.ageSec === null ? 'live data loading…' : `live data stale (${Math.round(feed.ageSec / 60)} min)`;
     } else {
-      // How old the oldest running train's data is: the accuracy the request rate buys.
-      const oldest = irail.oldestRunningAgeSec;
-      freshnessPill.textContent = oldest === null ? 'iRail live' : `iRail live · ≤${Math.round(oldest / 60)} min old`;
+      freshnessPill.textContent = `data ${Math.round(feed.ageSec ?? 0)}s old`;
     }
-    freshnessPill.title =
-      `${irail.trips} trips, ${irail.stations} stations, ${irail.requestsPerSec} req/s` +
-      (irail.discoveryCycleSec === null ? '' : `, liveboards every ${irail.discoveryCycleSec}s`);
+    freshnessPill.title = `NMBS GTFS-RT, polled every ${feed.pollSec}s · ${feed.trips} trips, ${feed.stations} stations`;
   } catch {
     freshnessPill.textContent = 'server unreachable';
   }

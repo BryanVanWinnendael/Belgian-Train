@@ -37,7 +37,7 @@ async function jumpTo(page: Page, center: [number, number], zoom: number): Promi
 test('shows the Benelux map, attribution and live count', async ({ page, isMobile }) => {
   test.skip(isMobile, 'same UI; covered by the desktop project');
   await openApp(page);
-  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: iRail API · SNCB/NMBS');
+  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: NMBS/SNCB open data · iRail API');
   await expect(page.locator('#count')).toContainText('train');
   await expect(page.locator('.footer-status')).toBeVisible();
 });
@@ -91,7 +91,7 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await expect(page.locator('#europe-view')).toHaveCount(0);
   await expect(page.locator('#reset-view')).toHaveCount(0);
   await expect(page.locator('#projection')).toHaveCount(0);
-  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: iRail API · SNCB/NMBS');
+  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: NMBS/SNCB open data · iRail API');
 });
 
 test('clicking a train marker on the map opens its detail', async ({ page, isMobile }) => {

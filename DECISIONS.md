@@ -1,9 +1,8 @@
 # Decisions
 
 Non-obvious choices that still hold, and why. Measurements and budgets are in
-[`docs/PERFORMANCE.md`](./docs/PERFORMANCE.md). The app started on GTFS / GTFS-RT; that pipeline was
-removed in favour of iRail, and decisions that only applied to it are gone from this file (see git
-history before `bb898b6`).
+[`docs/PERFORMANCE.md`](./docs/PERFORMANCE.md). The app started on GTFS / GTFS-RT, moved to iRail
+(see git history before `bb898b6`), and is back on the NMBS GTFS feed for trains since December 2026.
 
 ## Project
 
@@ -24,35 +23,42 @@ history before `bb898b6`).
   server can anchor its clock at a Brussels local time on startup and run in real time from there.
   Dev-only; never used for live data.
 
-## iRail data
+## Train data
 
-- **iRail is the only data source.** Stations (`/v1/stations`), discovery (`/v1/liveboard`), stop
-  lists with per-stop delays and cancellations (`/v1/vehicle`) and compositions (`/v1/composition`).
-  No licence agreement, API key or bulk download; the price is that there is no bulk timetable, so the
-  server assembles one request at a time.
-- **One token bucket for the whole process** (`TokenBucket` in `server/irail.go`), shared by the feed and
-  the composition fetcher. `IRAIL_MAX_RPS` defaults to 2 and is clamped to 0.1–3 (iRail documents
+- **NMBS GTFS + GTFS-RT for trains, iRail for the rest** (December 2026, replacing the iRail
+  liveboard/vehicle scheduler). The open NMBS feed needs no key; one ~8 MB zip and one ~1 MB poll
+  replace thousands of iRail requests, and the whole network shows at once. The feed runs inside the Go
+  server, not as a separate process, to stay light on a small VPS.
+- **Polling follows viewers.** Trip updates are polled every 30 s while a WebSocket client is
+  connected and every 5 min otherwise, with `If-None-Match`. The zip is re-downloaded after 20 h and
+  parsed once per Brussels day; only trips from 30 min ago to +3 h are kept as `Trip`s.
+- **Stations stay on iRail ids.** GTFS stop `gs:nmbssncb:S8814001` / `8814001_10` maps to
+  `BE.NMBS.008814001`, so the rail graph, geometry cache and web app did not change. Names come from
+  the iRail list (GTFS names are abbreviated); stops it lacks use GTFS `stop_name`.
+- **Trip id is `<cat><number>_<yyyymmdd>`** (e.g. `IC3033_20260616`), category from
+  `route_short_name`. Route types 3 and 700–799 (buses) are skipped. Platform `TE BEPAL` counts as unknown.
+- **RT rules:** a stop without an update or with NO_DATA keeps the previous delay; SKIPPED marks the
+  stop skipped; trip CANCELED or all stops skipped cancels the trip; an RT `stopId` on another
+  platform sets `platformChanged`. ADDED trips missing from the static data are dropped (a handful).
+- **Occupancy, disturbances and compositions stay on iRail** (GTFS has no occupancy; its alerts carry
+  the same text iRail already parses). Occupancy is fetched from `/v1/vehicle` only when a train detail
+  is opened, cached 5 min (1 min after an error).
+- **One token bucket for all iRail calls** (`TokenBucket` in `server/irail.go`), shared by stations,
+  occupancy and the composition fetcher. `IRAIL_MAX_RPS` defaults to 2 and is clamped to 0.1–3 (iRail documents
   3 req/s per IP plus 5 burst); capacity is `min(5, ceil(rate × 2))`. A 429 blocks the bucket for
-  `Retry-After`. The rate is the accuracy knob: it sets how stale delays get and how fast the network
-  is discovered.
-- **The feed scheduler takes one request per step.** Priority: vehicles newly seen on a liveboard
-  (earliest departure first), then the most overdue liveboard of a Belgian station (`BE.NMBS.0088*`,
-  at most once per 60 s, weighted by importance), then the running train with the oldest data (at
-  most once per 60 s). This spends the budget where it changes what the map shows.
-- **Trip id is `<vehicle>_<yyyymmdd>`** (e.g. `IC3033_20260616`). Times are seconds relative to the
-  service-day base (`serviceDateBase`, memoized), so a train past 24:00 and DST days work without
-  special cases. A train found on a liveboard shortly after midnight is guessed as the previous
-  service date and corrected by the vehicle response.
-- **Predictions come straight from iRail delays**: `pred = sched + delay`, departure never before
-  arrival. iRail already propagates delays.
-- **Persistence in live mode only.** `data/irail-stations.json` and `data/irail-trips.json` let a
-  restart show trains at once; fixture mode never writes them, so tests stay hermetic.
-- **The offline fixture speaks the iRail API** (`fixtures/irail.json` + the fixture transport in `server/irail.go`).
-  Tests, e2e and perf runs go through the same client, parser and feed code as production, with no
-  limiter.
-- **Health reports iRail freshness** (`Health.irail`: rate, stations, trips, oldest running data,
-  liveboard cycle, errors, 429s). The pill shows `iRail live · ≤N min old`, `iRail stale` or
-  `offline fixture`. Attribution: `Source: iRail API · SNCB/NMBS`.
+  `Retry-After`.
+- **Times** are seconds relative to the service-day base (`serviceDateBase`, memoized), so a train
+  past 24:00 and DST days work without special cases.
+- **Predictions come straight from the reported delays**: `pred = sched + delay`, departure never
+  before arrival.
+- **Persistence in live mode only.** `data/irail-stations.json` (7 days) and the GTFS zip survive a
+  restart; trips are rebuilt from them. Fixture mode never writes them, so tests stay hermetic.
+- **The offline fixture still speaks the iRail API** (`fixtures/irail.json` + the fixture transport in
+  `server/irail.go`): fixture mode loads each fixture vehicle through `/v1/vehicle` instead of GTFS.
+  The GTFS parsing and RT rules are covered by an in-memory zip in `server/server_test.go`.
+- **Health reports feed freshness** (`Health.feed`: stations, trips, age of the trip updates, last
+  fetch, poll interval, errors; stale after 180 s + one poll interval). The pill shows `data Ns old`,
+  `live data stale` or `offline fixture`. Attribution: `Source: NMBS/SNCB open data · iRail API`.
 
 ## Server
 
