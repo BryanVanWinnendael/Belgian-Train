@@ -8,6 +8,7 @@ import {
   endCabKinds,
   headDistanceAt,
   lodFor,
+  metersPerPixel,
   pointAtDistance,
   trainLengthPx,
   type CompositionSummary,
@@ -22,6 +23,8 @@ import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
 import type { TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
+
+const CAR_MIN_WIDTH_PX = 6;
 
 interface FrameTrain {
   id: string;
@@ -416,6 +419,12 @@ export class LiveTrains {
       }
     }
     if (lon === undefined || lat === undefined) return null;
+    // Cars need the track; keep the pill until it arrives instead of drawing nothing.
+    if (lod.carsOpacity > 0.02 && !trip) {
+      lod.pillOpacity = Math.max(lod.pillOpacity, lod.carsOpacity);
+      lod.carsOpacity = 0;
+      lod.level = 'L1';
+    }
 
     let middle = { lon, lat, bearing };
     if (trip) {
@@ -511,6 +520,10 @@ export class LiveTrains {
     const pills = this.labelsVisible ? frames.filter((frame) => frame.pillOpacity > 0.02) : [];
     const carData: CarDatum[] = [];
     const carLabels: CarDatum[] = [];
+    // Cars switch on by length (carLodMinPx), when a real 2.9 m width is still under 1 px wide.
+    const zoom = this.map.getZoom();
+    const center = this.map.getCenter();
+    const carWidthM = Math.max(this.options.carWidthM, CAR_MIN_WIDTH_PX * metersPerPixel(center.lat, zoom));
     for (const frame of frames) {
       if (frame.carsOpacity <= 0.02 || !frame.trip) continue;
       if (carTrains >= this.options.maxCarTrains) break;
@@ -530,7 +543,7 @@ export class LiveTrains {
           // Meshes point along +x; a rear cab is the same mesh turned around.
           orientation: [0, 90 - placement.bearing + (kind === 'cabRear' ? 180 : 0), 0],
           // The meshes span -1..1, so each axis scale is half the real dimension.
-          scale: [placement.lengthM / 2, this.options.carWidthM / 2, this.options.carHeightM / 2],
+          scale: [placement.lengthM / 2, carWidthM / 2, this.options.carHeightM / 2],
           color: carColor,
           opacity: frame.carsOpacity,
           label: frame.label,
