@@ -356,6 +356,18 @@ body:not(.dark) .icon-sun {
   color: var(--accent);
 }
 
+.control-stack.collapsed > :not(#tools-toggle) {
+  display: none;
+}
+
+#tools-toggle svg {
+  transition: transform 150ms ease;
+}
+
+.control-stack.collapsed #tools-toggle svg {
+  transform: rotate(180deg);
+}
+
 .text-control {
   font-size: 13px;
   font-weight: 700;

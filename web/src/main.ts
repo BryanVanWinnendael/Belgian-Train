@@ -77,7 +77,10 @@ app.innerHTML = `
     <p id="empty" class="empty" hidden>No trains match these filters.</p>
   </div>
 
-  <div class="control-stack" role="toolbar" aria-label="Map controls">
+  <div id="control-stack" class="control-stack" role="toolbar" aria-label="Map controls">
+    <button id="tools-toggle" class="control" type="button" aria-label="Hide map tools" aria-expanded="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6 1.4 1.4Z"/></svg>
+    </button>
     <button id="compass" class="control" type="button" aria-label="Reset bearing and pitch">
       <span id="compass-needle" class="compass-needle" aria-hidden="true">▲</span>
     </button>
@@ -172,6 +175,16 @@ const compass = document.querySelector<HTMLButtonElement>('#compass')!;
 const compassNeedle = document.querySelector<HTMLSpanElement>('#compass-needle')!;
 const dimensionButton = document.querySelector<HTMLButtonElement>('#dimension')!;
 const darkButton = document.querySelector<HTMLButtonElement>('#dark-mode')!;
+const toolsToggle = document.querySelector<HTMLButtonElement>('#tools-toggle')!;
+
+function setToolsCollapsed(collapsed: boolean): void {
+  document.querySelector('#control-stack')!.classList.toggle('collapsed', collapsed);
+  toolsToggle.setAttribute('aria-expanded', String(!collapsed));
+  toolsToggle.setAttribute('aria-label', collapsed ? 'Show map tools' : 'Hide map tools');
+  localStorage.setItem('belgiantrain.toolsCollapsed', String(collapsed));
+}
+setToolsCollapsed(localStorage.getItem('belgiantrain.toolsCollapsed') === 'true');
+toolsToggle.addEventListener('click', () => setToolsCollapsed(toolsToggle.getAttribute('aria-expanded') === 'true'));
 const layersButton = document.querySelector<HTMLButtonElement>('#layers')!;
 const layersMenu = document.querySelector<HTMLDivElement>('#layers-menu')!;
 const locateButton = document.querySelector<HTMLButtonElement>('#locate')!;
@@ -685,10 +698,7 @@ function renderDetailFooter(train: TrainDetail): void {
   detailDisturbanceCount.textContent = `(${matched.length})`;
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
-  const notes = [
-    'Times are real-time predictions where available, otherwise the timetable.',
-    'Position and speed are estimated from the timetable and delays — this train has no public GPS feed.',
-  ];
+  const notes: string[] = [];
   if (composition?.source === 'estimated') {
     notes.push('The composition is a placeholder estimate until iRail returns the real units.');
   }
@@ -696,6 +706,7 @@ function renderDetailFooter(train: TrainDetail): void {
     notes.push('The route on the map is an approximate straight line between these stations.');
   }
   detailNote.textContent = notes.join(' ');
+  detailNote.hidden = notes.length === 0;
   const source = ['Source: SNCB/NMBS · iRail'];
   if (composition) source.push(composition.source === 'estimated' ? 'composition estimated' : `composition ${composition.source}`);
   detailSource.textContent = source.join(' · ');

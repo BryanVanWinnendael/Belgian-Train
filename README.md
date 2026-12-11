@@ -4,7 +4,7 @@ Shows running SNCB/NMBS trains on an interactive map. Timetables, delays, cancel
 platforms come from the NMBS/SNCB open GTFS and GTFS-RT feeds; the station list, occupancy,
 disturbances and compositions come from the [iRail API](https://docs.irail.be).
 Positions and speeds are **estimated** from the scheduled times plus the reported delays — there is no
-public train GPS feed. The UI says so in the train detail panel.
+public train GPS feed.
 
 Trains use three levels of detail: a dot when zoomed out, an upright line-number pill at city zoom,
 and true-scale 3D cars (with real iRail compositions) at street zoom.

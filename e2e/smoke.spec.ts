@@ -40,6 +40,13 @@ test('shows the Benelux map, attribution and live count', async ({ page, isMobil
   await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: NMBS/SNCB open data · iRail API');
   await expect(page.locator('#count')).toContainText('train');
   await expect(page.locator('.footer-status')).toBeVisible();
+
+  await page.locator('#tools-toggle').click();
+  await expect(page.locator('#zoom-in')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#zoom-in')).toBeHidden(); // remembered
+  await page.locator('#tools-toggle').click();
+  await expect(page.locator('#zoom-in')).toBeVisible();
 });
 
 test('filters the list, opens detail, follows and switches 2D/3D and dark mode', async ({ page, isMobile }) => {
@@ -61,7 +68,6 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await expect(page.locator('#detail-headsign')).not.toBeEmpty();
   await expect(page.locator('.stop').first()).toBeVisible();
   expect(await page.locator('.stop').count()).toBeGreaterThanOrEqual(2);
-  await expect(page.locator('#detail-note')).toContainText('estimated');
 
   await page.locator('#follow').click();
   await expect(page.locator('#follow')).toHaveAttribute('aria-pressed', 'true');
