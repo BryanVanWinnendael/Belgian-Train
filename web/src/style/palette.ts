@@ -63,6 +63,14 @@ export function applyPalette(base: unknown, palette: Palette): Json {
       setPaint(layer, 'fill-color', palette.residential);
     } else if (id === 'landcover_sand' || id === 'landcover_ice') {
       setPaint(layer, 'fill-color', palette.sand);
+    } else if (id === 'landuse_pitch' || id === 'landuse_track' || id === 'landuse_cemetery') {
+      setPaint(layer, 'fill-color', palette.grass);
+      setPaint(layer, 'fill-opacity', 0.5);
+    } else if (id === 'landuse_hospital' || id === 'landuse_school') {
+      setPaint(layer, 'fill-color', palette.residential);
+    } else if (id === 'park_outline' || id === 'road_area_pattern') {
+      // Clean look: no dashed park edges or pedestrian-area hatching.
+      layer.layout = { ...(layer.layout as Json), visibility: 'none' };
     } else if (id === 'water' || id.startsWith('waterway')) {
       if (type === 'fill') setPaint(layer, 'fill-color', palette.water);
       else if (type === 'line') setPaint(layer, 'line-color', palette.water);
@@ -75,7 +83,7 @@ export function applyPalette(base: unknown, palette: Palette): Json {
     } else if (id === 'building-3d') {
       setPaint(layer, 'fill-extrusion-color', palette.buildingTop);
       setPaint(layer, 'fill-extrusion-opacity', 0.92);
-      setPaint(layer, 'fill-extrusion-vertical-gradient', true);
+      setPaint(layer, 'fill-extrusion-vertical-gradient', false);
       layer.minzoom = 14;
     } else if (id.startsWith('boundary')) {
       setPaint(layer, 'line-color', palette.boundary);
@@ -86,14 +94,19 @@ export function applyPalette(base: unknown, palette: Palette): Json {
       layer.layout = { ...(layer.layout as Json), visibility: 'none' };
     } else if (type === 'line' && (id.includes('road_') || id.includes('tunnel_') || id.includes('bridge_'))) {
       const motorway = id.includes('motorway') || id.includes('trunk') || id.includes('primary');
-      if (id.endsWith('_casing')) {
+      if (id.includes('path')) {
+        // Footpaths: thin solid lines, only at street zoom.
+        layer.minzoom = Math.max(15, Number(layer.minzoom ?? 0));
+        setPaint(layer, 'line-color', id.endsWith('_casing') ? palette.roadCasing : palette.road);
+        setPaint(layer, 'line-dasharray', [1, 0]);
+      } else if (id.endsWith('_casing')) {
         setPaint(layer, 'line-color', motorway ? palette.motorwayCasing : palette.roadCasing);
-      } else if (!id.includes('arrow') && !id.includes('rail') && !id.includes('path')) {
+      } else if (!id.includes('arrow') && !id.includes('rail')) {
         setPaint(layer, 'line-color', motorway ? palette.motorway : palette.road);
       }
     } else if (type === 'symbol') {
-      if (id.startsWith('poi_r') || id === 'poi_transit') {
-        // Ranked POIs and transit stops are noise next to our own station markers.
+      if (id.startsWith('poi_r') || id === 'poi_transit' || id.includes('shield') || id.includes('arrow')) {
+        // POIs, transit stops, road shields and one-way arrows are noise next to the trains.
         layer.layout = { ...(layer.layout as Json), visibility: 'none' };
       } else if (id === 'highway-name-minor') {
         layer.minzoom = Math.max(15, Number(layer.minzoom ?? 0));
