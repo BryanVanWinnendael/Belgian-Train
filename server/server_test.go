@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,6 +97,71 @@ func TestShortestPathPrefersCheaperRoute(t *testing.T) {
 	}
 }
 
+// TestKeepLeft: on a double-track line both directions take the shorter south track unless
+// keepLeft moves eastbound trains to their left, the north track.
+func TestKeepLeft(t *testing.T) {
+	const lat, stepM, n = 50.8, 100.0, 21
+	dLon := stepM / (111320 * math.Cos(lat*math.Pi/180))
+	var nodes [][2]float64
+	var edges [][3]float64
+	for track, offsetM := range []float64{0, 4} { // south, north
+		for i := 0; i < n; i++ {
+			nodes = append(nodes, [2]float64{lat + offsetM/110540, 4 + float64(i)*dLon})
+			if i > 0 {
+				edges = append(edges, [3]float64{float64(track*n + i - 1), float64(track*n + i), stepM + float64(track)*0.01})
+			}
+		}
+	}
+	g := newRailGraph(nodes, edges, nil)
+	west, east := []int{0, n}, []int{n - 1, 2*n - 1}
+	if got := g.keepLeft(g.shortestPath(west, east), west, east); got[0] != n || got[len(got)-1] != 2*n-1 {
+		t.Fatalf("eastbound should run on the north track, got %v", got)
+	}
+	if got := g.keepLeft(g.shortestPath(east, west), east, west); got[0] != n-1 || got[len(got)-1] != 0 {
+		t.Fatalf("westbound should stay on the south track, got %v", got)
+	}
+}
+
+// TestGuessPlatformNode: three untagged parallel tracks; platforms 1–3 get one track each.
+func TestGuessPlatformNode(t *testing.T) {
+	dLon := 20 / (111320 * math.Cos(50.8*math.Pi/180))
+	var nodes [][2]float64
+	var edges [][3]float64
+	for track := 0; track < 3; track++ {
+		for i := 0; i < 5; i++ {
+			nodes = append(nodes, [2]float64{50.8 + float64(track)*5/110540, 4 + float64(i)*dLon})
+			if i > 0 {
+				edges = append(edges, [3]float64{float64(track*5 + i - 1), float64(track*5 + i), 20})
+			}
+		}
+	}
+	g := newRailGraph(nodes, edges, nil)
+	seen := map[int]bool{}
+	for _, p := range []string{"1", "2", "3"} {
+		n := g.guessPlatformNode(2, p)
+		if n < 0 || seen[n/5] {
+			t.Fatalf("platform %s got node %d; want a track of its own", p, n)
+		}
+		seen[n/5] = true
+	}
+	if g.guessPlatformNode(2, "A") != -1 {
+		t.Fatal("a non-numeric platform must not be guessed")
+	}
+}
+
+// TestUnstack: two trains on one spot facing the same way; the second moves one train back.
+func TestUnstack(t *testing.T) {
+	e := &Engine{geometry: &GeometryService{schedule: &Schedule{}}}
+	at := func(id string, bearing float64) *TrainView {
+		return &TrainView{ID: id, TripID: id, State: "AT_STATION", Lon: ptr(4.0), Lat: ptr(50.0), Bearing: ptr(bearing), S0Meters: 500, S1Meters: 500}
+	}
+	a, b, c := at("a", 90), at("b", 90), at("c", 270)
+	e.unstack([]*TrainView{b, c, a}, 0)
+	if a.S0Meters != 500 || b.S0Meters != 500-83 || c.S0Meters != 500 {
+		t.Fatalf("S0: a=%v b=%v c=%v; want only b moved back", a.S0Meters, b.S0Meters, c.S0Meters)
+	}
+}
+
 func TestRouteEndsOnPlatformTrack(t *testing.T) {
 	// A → junction M → B, where B has track 1 (node 2, the snapped station node) and track 2 (node 3).
 	graph := newRailGraph([][2]float64{{50, 4.0}, {50, 4.09}, {50, 4.1}, {50.0002, 4.1}},
@@ -132,6 +198,9 @@ func TestGeometryCodecRoundTrip(t *testing.T) {
 		t.Skip("no data/cache/geometry.bin")
 	}
 	all, err := decodeGeometryCache(real)
+	if err != nil && strings.Contains(err.Error(), "version") {
+		t.Skip("data/cache/geometry.bin is an older version; the server re-routes and rewrites it")
+	}
 	if err != nil || len(all) == 0 {
 		t.Fatalf("real cache: %v (%d segments)", err, len(all))
 	}

@@ -176,7 +176,16 @@ func (g *GeometryService) getVia(from, fromPlat, to, toPlat string) *SegmentGeom
 	}
 	geometry := base // also cached under id (but not saved) when no platform track is known
 	if graph := g.loadGraph(); graph != nil {
-		fromNode, toNode := graph.platformNode(from, fromPlat), graph.platformNode(to, toPlat)
+		platformNode := func(stop, platform string) int {
+			if n := graph.platformNode(stop, platform); n >= 0 || platform == "" || graph.platforms[stop] != nil {
+				return n // a guess could collide with a tagged track
+			}
+			if n, _ := g.resolveStationNode(graph, stop, g.schedule.Stations[stop]); n >= 0 {
+				return graph.guessPlatformNode(n, platform)
+			}
+			return -1
+		}
+		fromNode, toNode := platformNode(from, fromPlat), platformNode(to, toPlat)
 		if fromNode >= 0 || toNode >= 0 {
 			ends := func(node int, stop string) []int {
 				if node >= 0 {
@@ -187,7 +196,8 @@ func (g *GeometryService) getVia(from, fromPlat, to, toPlat string) *SegmentGeom
 				}
 				return nil
 			}
-			path := graph.shortestPath(ends(fromNode, from), ends(toNode, to))
+			sources, targets := ends(fromNode, from), ends(toNode, to)
+			path := graph.keepLeft(graph.shortestPath(sources, targets), sources, targets)
 			if len(path) >= 2 {
 				points := make([]GeoPoint, len(path))
 				for k, i := range path {
@@ -282,7 +292,8 @@ func (g *GeometryService) fromOsm(from, to string, a, b Station, id string) *Seg
 	// Any track near the snapped node may start/end the route, so a station snapped to the far
 	// track of a double-track line doesn't detour to a crossover and back.
 	candidates := func(i int) []int { return graph.nodesWithin(graph.lat[i], graph.lon[i], snapCandidateM) }
-	path := graph.shortestPath(candidates(fromNode), candidates(toNode))
+	sources, targets := candidates(fromNode), candidates(toNode)
+	path := graph.keepLeft(graph.shortestPath(sources, targets), sources, targets)
 	if len(path) < 2 {
 		component, sizes := graph.componentsOf()
 		fc, tc := component[fromNode], component[toNode]
