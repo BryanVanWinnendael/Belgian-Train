@@ -796,6 +796,21 @@ body:not(.dark) .icon-sun {
   gap: 6px;
 }
 
+.stop-platform {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.stop-platform.changed {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #fff;
+}
+
 /* Occupancy forecast: three person icons, filled up to low / medium / high. */
 .occ,
 .occ-badge {

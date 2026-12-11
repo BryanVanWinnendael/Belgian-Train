@@ -8,6 +8,7 @@ import {
   type CompactServerMessage,
   type Health,
   type Station,
+  type StopDetail,
   type TrainDetail,
   type TrainView,
 } from '@belgiantrain/shared';
@@ -588,6 +589,12 @@ const PERSON_SVG =
   '<svg viewBox="0 0 10 14" aria-hidden="true"><circle cx="5" cy="3" r="2.6"/><path d="M0.6 14v-3.6C0.6 8 2.6 6.6 5 6.6S9.4 8 9.4 10.4V14z"/></svg>';
 
 /** Three person icons, filled up to the forecast level (none for unknown). */
+function platformTag(stop: StopDetail): string {
+  if (!stop.platform || stop.skipped) return '';
+  const title = stop.platformChanged ? 'Platform changed' : 'Platform';
+  return `<span class="stop-platform${stop.platformChanged ? ' changed' : ''}" title="${title}">Pl. ${escapeHtml(stop.platform)}</span>`;
+}
+
 function occupancyIcons(level: keyof typeof OCCUPANCY_LABEL | undefined): string {
   const filled = level ? { low: 1, medium: 2, high: 3 }[level] : 0;
   return [1, 2, 3].map((i) => PERSON_SVG.replace('<svg', `<svg class="${i <= filled ? 'on' : ''}"`)).join('');
@@ -655,7 +662,7 @@ function renderStops(train: TrainDetail): void {
         <span class="stop-time">${epochToLocalTime(time)}${scheduled}</span>
         <span class="stop-body">
           <button class="stop-name stop-link" type="button" data-stop="${escapeHtml(stop.stopId)}" title="Departures at ${escapeHtml(stop.name)}">${escapeHtml(stop.name)}</button>
-          <span class="stop-tags">${badge}${occ}</span>
+          <span class="stop-tags">${platformTag(stop)}${badge}${occ}</span>
         </span>
       </li>`;
     })

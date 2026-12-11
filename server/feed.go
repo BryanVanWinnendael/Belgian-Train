@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math"
 	"net/http"
@@ -43,6 +44,18 @@ type Trip struct {
 	FetchedAtMs float64    `json:"fetchedAtMs"`
 
 	prediction *Prediction // trips are replaced, not mutated, on refresh
+	routeVer   float64
+}
+
+// routeVersion is a hash of routeKey: it changes when a stop or platform does, telling the browser
+// to re-fetch the trip's track.
+func routeVersion(t *Trip) float64 {
+	if t.routeVer == 0 {
+		h := fnv.New32a()
+		h.Write([]byte(routeKey(t)))
+		t.routeVer = float64(h.Sum32() | 1)
+	}
+	return t.routeVer
 }
 
 type Schedule struct {

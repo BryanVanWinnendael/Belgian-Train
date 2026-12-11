@@ -245,9 +245,19 @@ export class LiveTrains {
   setSnapshot(snapshot: TrainSnapshot): void {
     this.mode = snapshot.mode;
     this.clockOffsetMs = snapshot.nowMs - Date.now();
+    const previous = new Map(this.trains);
     this.trains.clear();
-    for (const train of snapshot.trains) this.trains.set(train.id, train);
+    for (const train of snapshot.trains) this.setTrain(train, previous.get(train.id));
     this.reportViewport();
+  }
+
+  /** A platform change re-routes the trip on the server: drop the cached track so it is re-fetched. */
+  private setTrain(train: TrainView, previous: TrainView | undefined): void {
+    if (previous && previous.routeVersion !== train.routeVersion) {
+      this.trips.delete(train.tripId);
+      this.failedTrips.delete(train.tripId);
+    }
+    this.trains.set(train.id, train);
   }
 
   applyDiff(message: {
@@ -263,7 +273,7 @@ export class LiveTrains {
       this.latest.delete(id);
       this.frameData.delete(id);
     }
-    for (const train of message.upsert) this.trains.set(train.id, train);
+    for (const train of message.upsert) this.setTrain(train, this.trains.get(train.id));
     // Position-only updates arrive every tick; mutate in place so the list does not reallocate.
     for (const position of message.positions ?? []) {
       const train = this.trains.get(position.id);

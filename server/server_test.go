@@ -199,6 +199,9 @@ func TestGTFSTimetableAndRealtime(t *testing.T) {
 	if s[2].ArrDelaySec != 120 || s[2].Platform != "5" || !s[2].PlatformChanged {
 		t.Fatalf("no-data stop keeps the delay and shows the new platform: %+v", s[2])
 	}
+	if planned := tt.buildTrip(tt.trips[0], "2026-12-10", nil, map[string]Station{}, 0); routeVersion(planned) == routeVersion(trip) {
+		t.Fatal("a platform change must change the route version, so the browser re-fetches the track")
+	}
 	// Regression: EC 9256's update named its 9258 twin, a copy not running that day.
 	twin, err := parseRealtime([]byte(`{"entity":[{"tripUpdate":{"trip":{"tripId":"gt:nmbssncb:88____:100::8400530:8814001:11:2017:20270930:T0177969132","startDate":"20261210"}}}]}`))
 	if err != nil || twin.byPattern[tripPattern("gt:nmbssncb:88____:100::8400530:8814001:11:2017:20261211")+"|20261210"] == nil {
@@ -329,7 +332,7 @@ func TestFixtureServer(t *testing.T) {
 	if err := json.Unmarshal(data, &snap); err != nil || snap.Type != "snapshot" || snap.Mode != "fixture" || len(snap.Trains) == 0 {
 		t.Fatalf("snapshot: %v %s", err, data[:min(200, len(data))])
 	}
-	if len(snap.Trains[0]) != 20 {
+	if len(snap.Trains[0]) != 21 {
 		t.Fatalf("compact train has %d fields", len(snap.Trains[0]))
 	}
 	tripID := snap.Dict.Strings[int(snap.Trains[0][0].(float64))]

@@ -149,6 +149,8 @@ func (d *trainDictionary) encode(b []byte, t *TrainView) []byte {
 	} else {
 		b = append(b, "null"...)
 	}
+	b = append(b, ',')
+	b = appendNum(b, t.RouteVersion)
 	return append(b, ']')
 }
 

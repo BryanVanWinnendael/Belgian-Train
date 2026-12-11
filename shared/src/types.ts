@@ -84,6 +84,8 @@ export interface TrainView {
   lon?: number;
   lat?: number;
   bearing?: number;
+  /** Changes when the trip's stops or platforms do; the client then re-fetches its geometry. */
+  routeVersion?: number;
 }
 
 export interface TripSection {
@@ -109,6 +111,9 @@ export interface StopDetail {
   skipped: boolean;
   /** SNCB's occupancy forecast when leaving this stop; missing when unknown. */
   occupancy?: 'low' | 'medium' | 'high';
+  /** Missing when unknown; platformChanged when it differs from the timetable. */
+  platform?: string;
+  platformChanged?: boolean;
 }
 
 export interface TrainDetail extends TrainView {
