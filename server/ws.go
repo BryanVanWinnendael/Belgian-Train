@@ -149,6 +149,8 @@ func (d *trainDictionary) encode(b []byte, t *TrainView) []byte {
 	} else {
 		b = append(b, "null"...)
 	}
+	b = append(b, ',')
+	b = appendNum(b, t.RouteVersion)
 	return append(b, ']')
 }
 
@@ -197,16 +199,23 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	c := &wsClient{conn: conn, send: make(chan []byte, clientQueue), cancel: cancel, lastViewport: math.Inf(-1)}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
+	online := len(h.clients)
 	h.sendSnapshot(c)
 	h.mu.Unlock()
+	infof("ws: client connected (%d online)", online)
 	go h.writeLoop(ctx, c)
 	h.readLoop(ctx, c)
 }
 
 func (h *Hub) remove(c *wsClient) {
 	h.mu.Lock()
+	_, present := h.clients[c] // both loops call remove; log the first
 	delete(h.clients, c)
+	online := len(h.clients)
 	h.mu.Unlock()
+	if present {
+		infof("ws: client left (%d online)", online)
+	}
 	c.cancel()
 	_ = c.conn.CloseNow()
 }

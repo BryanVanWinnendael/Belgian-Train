@@ -7,6 +7,9 @@ import type { GeoPoint } from '@belgiantrain/shared';
 import { darkPalette } from './style/palette.dark.js';
 import { lightPalette } from './style/palette.light.js';
 
+/** Below this pitch the map counts as 2D: flat buildings and flat trains. */
+export const FLAT_PITCH = 20;
+
 /** Our own building layers follow the palette; the body class flips before the style swap. */
 const buildingColor = (): string =>
   (document.body.classList.contains('dark') ? darkPalette : lightPalette).buildingTop;
@@ -145,14 +148,17 @@ function setupStyle(map: MapLibreMap, options: MapOptions): void {
   }
 
   map.setSky({
-    'sky-color': options.dark ? '#0c0b0a' : '#dceaf5',
-    'horizon-color': options.dark ? '#1a1816' : '#eaf3fa',
-    'fog-color': options.dark ? '#0c0b0a' : '#eef4f8',
+    'sky-color': options.dark ? '#1c1d20' : '#dceaf5',
+    'horizon-color': options.dark ? '#1c1d20' : '#eaf3fa',
+    'fog-color': options.dark ? '#1c1d20' : '#eef4f8',
     'sky-horizon-blend': 0.6,
     'horizon-fog-blend': 0.7,
     'fog-ground-blend': 0.8,
     'atmosphere-blend': 0,
   });
+
+  // Soft light: the default 0.5 paints building walls dark grey.
+  map.setLight({ anchor: 'viewport', intensity: 0.2 });
 
   hideLibertyRails(map);
   addOutsideMask(map, options, String(paletteColor));
@@ -230,8 +236,8 @@ function addBuildings(map: MapLibreMap): void {
         'fill-extrusion-color': buildingColor(),
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], 8],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
-        'fill-extrusion-opacity': 0.9,
-        'fill-extrusion-vertical-gradient': true,
+        'fill-extrusion-opacity': 0.6,
+        'fill-extrusion-vertical-gradient': false,
       },
     },
     firstSymbol,
@@ -427,8 +433,8 @@ export function addBuildingLayer(
           'fill-extrusion-color': buildingColor(),
           'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
           'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
-          'fill-extrusion-opacity': 0.9,
-          'fill-extrusion-vertical-gradient': true,
+          'fill-extrusion-opacity': 0.6,
+          'fill-extrusion-vertical-gradient': false,
         },
       },
       firstSymbol,

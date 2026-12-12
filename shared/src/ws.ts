@@ -26,7 +26,7 @@ export type CompactSegment = [number, number, number, number, number, number];
 
 /**
  * tripId, label, category, headsign, state, delaySec, cancelled, s0, s1, depMs, arrMs,
- * atStop, nextStop, speed, serviceDate, composition, lon, lat, bearing, segment.
+ * atStop, nextStop, speed, serviceDate, composition, lon, lat, bearing, segment, routeVersion.
  */
 export type CompactTrain = [
   number,
@@ -49,9 +49,10 @@ export type CompactTrain = [
   number | null,
   number | null,
   CompactSegment | null,
+  number,
 ];
 
-export const TRAIN_FIELDS = 20;
+export const TRAIN_FIELDS = 21;
 
 export interface CompactSnapshot {
   type: 'snapshot';
@@ -151,6 +152,7 @@ export class TrainDictionaryBuilder {
       train.lat === undefined ? null : Math.round(train.lat * 1e5) / 1e5,
       train.bearing === undefined ? null : Math.round(train.bearing),
       segment,
+      train.routeVersion ?? 0,
     ];
   }
 
@@ -242,6 +244,7 @@ export class TrainDecoder {
       composition: compositionIndex >= 0 ? (this.compositions[compositionIndex] ?? null) : null,
       updatedMs: 0,
       segment: this.segment(compact[19]),
+      routeVersion: compact[20] ?? 0,
     };
     if (compact[16] !== null && compact[17] !== null) {
       view.lon = compact[16];

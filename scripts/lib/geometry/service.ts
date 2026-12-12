@@ -7,6 +7,7 @@ import type { Schedule, Trip } from '../irail/types.js';
 import { decodeGeometryCache, encodeGeometryCache, geometryCachePath } from './codec.js';
 import {
   componentsOf,
+  keepLeft,
   nearestNodeInfo,
   nodesWithin,
   shortestPath,
@@ -313,7 +314,10 @@ export class GeometryService {
     // Any track within SNAP_CANDIDATE_M of the snapped node may start/end the route, so a station
     // snapped to the far track of a double-track line doesn't detour to a crossover and back.
     const candidates = (index: number) => nodesWithin(graph.nodes, graph.nodes[index]!, SNAP_CANDIDATE_M);
-    const path = shortestPath(graph, candidates(fromNode.index), candidates(toNode.index));
+    const sources = candidates(fromNode.index);
+    const targets = candidates(toNode.index);
+    const plain = shortestPath(graph, sources, targets);
+    const path = plain && keepLeft(graph, plain, sources, targets);
     if (!path || path.length < 2) {
       const components = componentsOf(graph);
       const fromComponent = components.component[fromNode.index] ?? -1;

@@ -11,7 +11,7 @@ import (
 
 const (
 	cacheMagic   = 0x42544731 // "BTG1"
-	cacheVersion = 1
+	cacheVersion = 2          // 2: routes keep left, so v1 caches (both directions on one track) are re-routed
 )
 
 func geometryCachePath(dataDir string) string { return filepath.Join(dataDir, "cache", "geometry.bin") }

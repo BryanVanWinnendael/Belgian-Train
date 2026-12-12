@@ -30,21 +30,41 @@ type App struct {
 	hub      *Hub
 
 	disturbances *DisturbanceService
+	occupancy    *OccupancyCache // nil in fixture mode, where trips carry their occupancy
 }
 
+// LOG_LEVEL: debug < info < warn < error/fatal/silent (the last three print no warnings).
+const (
+	levelDebug = iota
+	levelInfo
+	levelWarn
+	levelQuiet
+)
+
+var logLevel = levelInfo
+
+func logAt(min int, tag, format string, args ...any) {
+	if logLevel <= min {
+		log.Printf(tag+" "+format, args...)
+	}
+}
+
+func debugf(format string, args ...any) { logAt(levelDebug, "DEBUG", format, args...) }
+func infof(format string, args ...any)  { logAt(levelInfo, "INFO", format, args...) }
+func warnf(format string, args ...any)  { logAt(levelWarn, "WARN", format, args...) }
+
 func loggers(level string) (info, warn func(string, ...any)) {
-	quiet := level == "warn" || level == "error" || level == "fatal" || level == "silent"
-	info = func(format string, args ...any) {
-		if !quiet {
-			log.Printf("INFO "+format, args...)
-		}
+	switch level {
+	case "debug":
+		logLevel = levelDebug
+	case "warn":
+		logLevel = levelWarn
+	case "error", "fatal", "silent":
+		logLevel = levelQuiet
+	default:
+		logLevel = levelInfo
 	}
-	warn = func(format string, args ...any) {
-		if level != "error" && level != "fatal" && level != "silent" {
-			log.Printf("WARN "+format, args...)
-		}
-	}
-	return info, warn
+	return infof, warnf
 }
 
 func buildApp(cfg *Config) (*App, error) {
@@ -53,9 +73,11 @@ func buildApp(cfg *Config) (*App, error) {
 	app := &App{cfg: cfg, clock: createClock(cfg, wallClock), schedule: newSchedule(), perf: perf}
 	info, warn := loggers(cfg.LogLevel)
 
-	// Fixture mode serves the same iRail JSON offline, without a rate limit.
+	// Live trains come from NMBS GTFS(-RT); iRail adds stations, occupancy, disturbances and
+	// compositions. Fixture mode serves iRail JSON offline, without a rate limit, for everything.
 	client := &IrailClient{cfg: cfg, clock: app.clock, http: &http.Client{Timeout: 30 * time.Second}}
 	mode := "live"
+	var fixtureVehicles []string
 	if cfg.IRailFixture != "" {
 		fixture, err := loadFixture(cfg.IRailFixture)
 		if err != nil {
@@ -63,10 +85,15 @@ func buildApp(cfg *Config) (*App, error) {
 		}
 		client.http.Transport = newFixtureTransport(fixture, app.clock)
 		mode = "fixture"
+		for _, t := range fixture.Trips {
+			fixtureVehicles = append(fixtureVehicles, t.Vehicle)
+		}
 	} else {
 		client.limiter = newTokenBucket(cfg.IRailMaxRps)
+		app.occupancy = &OccupancyCache{client: client, clock: app.clock, entries: map[string]*occupancyEntry{}}
 	}
 	app.feed = newFeed(&app.mu, client, mode, app.clock, cfg.DataDir, mode == "live", app.schedule, info, warn)
+	app.feed.gtfsURL = cfg.GTFSBaseURL
 	started := time.Now()
 	if err := app.feed.loadStations(); err != nil {
 		return nil, err
@@ -80,7 +107,7 @@ func buildApp(cfg *Config) (*App, error) {
 	perf.phase("geometryCacheLoad", app.geometry.loadMs)
 	if mode == "fixture" {
 		started = time.Now()
-		if err := app.feed.warmUp(); err != nil {
+		if err := app.feed.loadVehicles(fixtureVehicles); err != nil {
 			return nil, err
 		}
 		perf.phase("fixtureWarmUp", msSince(started))
@@ -97,7 +124,9 @@ func buildApp(cfg *Config) (*App, error) {
 	app.mu.Unlock()
 	perf.phase("firstTick", msSince(started))
 	app.hub = newHub(app)
+	app.feed.wanted = app.hub.hasClients
 	perf.phase("ready", msSince(bootStart))
+	info("ready in %.0f ms (%s mode, log level %s)", msSince(bootStart), mode, cfg.LogLevel)
 	return app, nil
 }
 
@@ -157,12 +186,13 @@ func main() {
 	server := &http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
+		infof("shutting down")
 		app.hub.closeAll()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("INFO server listening on http://0.0.0.0:%d", cfg.Port)
+	infof("server listening on http://0.0.0.0:%d", cfg.Port)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("listen: %v", err)
 	}

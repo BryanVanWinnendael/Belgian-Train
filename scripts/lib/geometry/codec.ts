@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { GeoPoint, SegmentGeometry, TripGeometry, TripSection } from '@belgiantrain/shared';
 
 const MAGIC = 0x42544731; // "BTG1"
-const VERSION = 1;
+const VERSION = 2; // 2: routes keep left (see keepLeft in railGraph.ts)
 
 class Writer {
   private buffer = Buffer.allocUnsafe(1 << 20);

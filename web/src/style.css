@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --bg: #eeeacf;
+  --bg: #f4f2ee;
   --panel: #ffffff;
   --panel-soft: rgba(255, 255, 255, 0.92);
   --line: rgba(28, 32, 36, 0.1);
@@ -16,7 +16,7 @@
 
 body.dark {
   color-scheme: dark;
-  --bg: #0c0b0a;
+  --bg: #1c1d20;
   --panel: #1a1816;
   --panel-soft: rgba(26, 24, 22, 0.92);
   --line: rgba(255, 255, 255, 0.12);
@@ -32,6 +32,54 @@ body.dark {
 
 * {
   box-sizing: border-box;
+}
+
+/* Thin, track-less scrollbars. Chrome/Edge/Safari use ::-webkit-scrollbar (no arrow buttons);
+   Firefox lacks it and gets the standard properties. Chrome would drop the webkit rules if it
+   saw the standard ones, and then draw arrows on Windows, hence the @supports gate.
+   --scroll-thumb is for Firefox; the webkit rules below repeat the colours. */
+:root {
+  --scroll-thumb: rgba(28, 32, 36, 0.24);
+}
+
+body.dark {
+  --scroll-thumb: rgba(255, 255, 255, 0.22);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Literal colours: Chrome does not resolve var() inside scrollbar pseudo-elements. */
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(28, 32, 36, 0.24) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(28, 32, 36, 0.42);
+}
+
+body.dark ::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+body.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.4);
 }
 
 html,
@@ -354,6 +402,18 @@ body:not(.dark) .icon-sun {
 
 .control:hover {
   color: var(--accent);
+}
+
+.control-stack.collapsed > :not(#tools-toggle) {
+  display: none;
+}
+
+#tools-toggle svg {
+  transition: transform 150ms ease;
+}
+
+.control-stack.collapsed #tools-toggle svg {
+  transform: rotate(180deg);
 }
 
 .text-control {
@@ -794,6 +854,21 @@ body:not(.dark) .icon-sun {
   flex: none;
   align-items: center;
   gap: 6px;
+}
+
+.stop-platform {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.stop-platform.changed {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #fff;
 }
 
 /* Occupancy forecast: three person icons, filled up to low / medium / high. */
@@ -1252,9 +1327,91 @@ div.board-train {
   }
 }
 
+/* Panels toggle `hidden`, so this entry animation replays every time one opens. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.filter-panel,
+.disturbance-panel,
+.layers-menu,
+.detail,
+.control-stack > :not(#tools-toggle) {
+  animation: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.layers-menu {
+  transform-origin: top right;
+}
+
+/* Disturbance <details>: grow open and shut where ::details-content exists; the text fades in everywhere. */
+.disturbance,
+.detail-disturbances {
+  interpolate-size: allow-keywords;
+}
+
+.disturbance::details-content,
+.detail-disturbances::details-content {
+  height: 0;
+  overflow: clip;
+  transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1), content-visibility 220ms allow-discrete;
+}
+
+.disturbance[open]::details-content,
+.detail-disturbances[open]::details-content {
+  height: auto;
+}
+
+.disturbance[open] > :not(summary),
+.detail-disturbances[open] > :not(summary) {
+  animation: pop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.filter-panel,
+.disturbance-panel {
+  transform-origin: top left;
+}
+
+.control,
+.button,
+.train,
+.filter-row,
+.board-train,
+.detail-more,
+.layers-menu label {
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.control:active,
+.button:active {
+  transform: scale(0.94);
+}
+
+/* Theme switch: main.ts crossfades the old and new look with a view transition. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 400ms;
+}
+
+@media (max-width: 760px) {
+  .detail {
+    animation: slide-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
 

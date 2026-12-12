@@ -8,6 +8,7 @@ import {
   endCabKinds,
   headDistanceAt,
   lodFor,
+  metersPerPixel,
   pointAtDistance,
   trainLengthPx,
   type CompositionSummary,
@@ -19,9 +20,11 @@ import {
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
 import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
-import type { TerrainElevation } from './map.js';
+import { FLAT_PITCH, type TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
+
+const CAR_MIN_WIDTH_PX = 6;
 
 interface FrameTrain {
   id: string;
@@ -84,8 +87,28 @@ export interface LiveOptions {
   onViewport?: (bounds: [number, number, number, number], zoom: number, pitch: number) => void;
 }
 
+function delayRgb(delaySec: number): Rgb {
+  return delaySec >= 300 ? [230, 76, 60] : [232, 162, 28];
+}
+
 function delayCss(delaySec: number): string {
-  return delaySec >= 300 ? 'rgb(230,76,60)' : 'rgb(232,162,28)';
+  return `rgb(${delayRgb(delaySec).join(',')})`;
+}
+
+/** Zoomed-in labels: "IC 2133 +7'" plus a delay-coloured border, the same colours as the dot ring. */
+function trainLabel(train: TrainView): string {
+  return train.delaySec >= 60 ? `${train.label} +${Math.round(train.delaySec / 60)}'` : train.label;
+}
+
+function labelBorder(train: TrainView): Rgba {
+  return train.delaySec >= 60 ? [...delayRgb(train.delaySec), 255] : [255, 255, 255, 255];
+}
+
+/** Flat label angle along the track (deck: degrees counter-clockwise from east), flipped to read upright on screen. */
+function uprightAngle(bearing: number, mapBearing: number): number {
+  const angle = 90 - bearing;
+  const onScreen = ((((angle + mapBearing) % 360) + 540) % 360) - 180;
+  return Math.abs(onScreen) > 90 ? angle + 180 : angle;
 }
 
 const DOT_SOURCE = 'train-dots';
@@ -245,9 +268,19 @@ export class LiveTrains {
   setSnapshot(snapshot: TrainSnapshot): void {
     this.mode = snapshot.mode;
     this.clockOffsetMs = snapshot.nowMs - Date.now();
+    const previous = new Map(this.trains);
     this.trains.clear();
-    for (const train of snapshot.trains) this.trains.set(train.id, train);
+    for (const train of snapshot.trains) this.setTrain(train, previous.get(train.id));
     this.reportViewport();
+  }
+
+  /** A platform change re-routes the trip on the server: drop the cached track so it is re-fetched. */
+  private setTrain(train: TrainView, previous: TrainView | undefined): void {
+    if (previous && previous.routeVersion !== train.routeVersion) {
+      this.trips.delete(train.tripId);
+      this.failedTrips.delete(train.tripId);
+    }
+    this.trains.set(train.id, train);
   }
 
   applyDiff(message: {
@@ -263,7 +296,7 @@ export class LiveTrains {
       this.latest.delete(id);
       this.frameData.delete(id);
     }
-    for (const train of message.upsert) this.trains.set(train.id, train);
+    for (const train of message.upsert) this.setTrain(train, this.trains.get(train.id));
     // Position-only updates arrive every tick; mutate in place so the list does not reallocate.
     for (const position of message.positions ?? []) {
       const train = this.trains.get(position.id);
@@ -316,12 +349,14 @@ export class LiveTrains {
     this.trailsVisible = visible;
   }
 
-  flyTo(id: string): void {
-    const position = this.latest.get(id);
+  flyTo(id: string, minZoom = 11): void {
+    // `latest` fills once the train is drawn; right after the first snapshot use the server's head.
+    const train = this.get(id);
+    const position = this.latest.get(id) ?? (train?.lon !== undefined && train.lat !== undefined ? { lon: train.lon, lat: train.lat } : null);
     if (!position) return;
     this.map.easeTo({
       center: [position.lon, position.lat],
-      zoom: Math.max(this.map.getZoom(), 11),
+      zoom: Math.max(this.map.getZoom(), minZoom),
       duration: 900,
     });
   }
@@ -406,6 +441,12 @@ export class LiveTrains {
       }
     }
     if (lon === undefined || lat === undefined) return null;
+    // Cars need the track; keep the pill until it arrives instead of drawing nothing.
+    if (lod.carsOpacity > 0.02 && !trip) {
+      lod.pillOpacity = Math.max(lod.pillOpacity, lod.carsOpacity);
+      lod.carsOpacity = 0;
+      lod.level = 'L1';
+    }
 
     let middle = { lon, lat, bearing };
     if (trip) {
@@ -429,7 +470,7 @@ export class LiveTrains {
         color,
         rgb,
         textColor: readableText(rgb),
-        label: train.label,
+        label: trainLabel(train),
         delayed: train.delaySec >= 60,
         estimated,
         dotOpacity: 0,
@@ -448,7 +489,7 @@ export class LiveTrains {
     frame.color = color;
     frame.rgb = rgb;
     frame.textColor = readableText(rgb);
-    frame.label = train.label;
+    frame.label = trainLabel(train);
     frame.delayed = train.delaySec >= 60;
     frame.estimated = estimated;
     frame.dotOpacity = lod.dotOpacity;
@@ -501,10 +542,21 @@ export class LiveTrains {
     const pills = this.labelsVisible ? frames.filter((frame) => frame.pillOpacity > 0.02) : [];
     const carData: CarDatum[] = [];
     const carLabels: CarDatum[] = [];
+    // Cars switch on by length (carLodMinPx), when a real 2.9 m width is still under 1 px wide.
+    const zoom = this.map.getZoom();
+    const center = this.map.getCenter();
+    const carWidthM = Math.max(this.options.carWidthM, CAR_MIN_WIDTH_PX * metersPerPixel(center.lat, zoom));
+    // 2D: where cars would show, each train is a flat rounded band along its track instead.
+    const flat = this.map.getPitch() < FLAT_PITCH;
+    const flatTrains: FrameTrain[] = [];
     for (const frame of frames) {
       if (frame.carsOpacity <= 0.02 || !frame.trip) continue;
       if (carTrains >= this.options.maxCarTrains) break;
       carTrains += 1;
+      if (flat) {
+        flatTrains.push(frame);
+        continue;
+      }
       const composition = frame.train.composition;
       const lengths = composition?.units?.length ? composition.units : [frame.lengthM];
       const kinds = composition?.kinds?.length === lengths.length ? composition.kinds : endCabKinds(lengths.length);
@@ -520,7 +572,7 @@ export class LiveTrains {
           // Meshes point along +x; a rear cab is the same mesh turned around.
           orientation: [0, 90 - placement.bearing + (kind === 'cabRear' ? 180 : 0), 0],
           // The meshes span -1..1, so each axis scale is half the real dimension.
-          scale: [placement.lengthM / 2, this.options.carWidthM / 2, this.options.carHeightM / 2],
+          scale: [placement.lengthM / 2, carWidthM / 2, this.options.carHeightM / 2],
           color: carColor,
           opacity: frame.carsOpacity,
           label: frame.label,
@@ -537,7 +589,7 @@ export class LiveTrains {
     this.levels = {
       l0: dots.length,
       l1: pills.length,
-      l2: carLabels.length,
+      l2: carLabels.length + flatTrains.length,
     };
     this.carCount = carData.length;
 
@@ -565,6 +617,67 @@ export class LiveTrains {
         opacity: 0.8,
         parameters: { depthCompare: 'always' },
       }),
+      // Flat 2D trains: a white (or delay-coloured) casing under a line-coloured band.
+      ...[
+        { id: 'train-flat-casing', width: 18, color: (frame: FrameTrain): Rgba => labelBorder(frame.train) },
+        { id: 'train-flat', width: 13, color: (frame: FrameTrain): Rgba => [...frame.rgb, 255] },
+      ].map(
+        (band) =>
+          new PathLayer<FrameTrain>({
+            id: band.id,
+            data: flatTrains,
+            getPath: (frame) => polylineSlice(frame.trip!, frame.head - frame.lengthM, frame.head),
+            getColor: (frame) => {
+              const color = band.color(frame);
+              return [color[0], color[1], color[2], Math.round(255 * frame.carsOpacity)];
+            },
+            getWidth: band.width,
+            widthUnits: 'pixels',
+            rounded: true,
+            parameters: { depthCompare: 'always' },
+            pickable: true,
+            onClick: (info: PickingInfo) => {
+              this.pick((info.object as FrameTrain | undefined)?.id ?? null);
+              return true;
+            },
+            onHover: (info: PickingInfo) => {
+              this.options.onTrainHover?.((info.object as FrameTrain | undefined)?.id ?? null);
+            },
+          }),
+      ),
+      new TextLayer<FrameTrain>({
+        id: 'train-flat-labels',
+        // Only where the label fits inside the band.
+        data: flatTrains.filter((frame) => frame.lengthPx > frame.label.length * 7 + 18),
+        getPosition: (frame) => [frame.middle.lon, frame.middle.lat, 0],
+        getText: (frame) => frame.label,
+        getAngle: (frame) => uprightAngle(frame.middle.bearing, this.map.getBearing()),
+        getSize: 10,
+        sizeUnits: 'pixels',
+        getColor: (frame) => [frame.textColor[0], frame.textColor[1], frame.textColor[2], Math.round(255 * frame.carsOpacity)],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'center',
+        billboard: false,
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontWeight: 700,
+        parameters: { depthCompare: 'always' },
+      }),
+      // X-ray pass: a faint copy that ignores depth, so cars behind buildings still show.
+      // The normal pass below covers it wherever the car is in plain view.
+      ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
+        (mesh) =>
+          new IndexedMeshLayer<CarDatum>({
+            id: `train-cars-xray-${mesh}`,
+            data: carData.filter((datum) => datum.mesh === mesh),
+            mesh: TRAIN_MESHES[mesh],
+            getPosition: (datum) => datum.position,
+            getOrientation: (datum) => datum.orientation,
+            getScale: (datum) => datum.scale,
+            getColor: (datum) => datum.color,
+            opacity: 0.45,
+            parameters: { depthCompare: 'always', depthWriteEnabled: false },
+          }),
+      ),
       ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
         (mesh) =>
           new IndexedMeshLayer<CarDatum>({
@@ -597,13 +710,14 @@ export class LiveTrains {
         background: true,
         backgroundPadding: [8, 4],
         backgroundBorderRadius: 7,
-        getBorderColor: [255, 255, 255, 255],
-        getBorderWidth: 2,
+        getBorderColor: (frame) => labelBorder(frame.train),
+        getBorderWidth: (frame) => (frame.delayed ? 3 : 2),
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
         billboard: true,
         fontFamily: 'Inter, system-ui, sans-serif',
         fontWeight: 700,
+        parameters: { depthCompare: 'always' },
         pickable: true,
         onClick: (info: PickingInfo) => {
           this.pick((info.object as FrameTrain | undefined)?.id ?? null);
@@ -625,8 +739,8 @@ export class LiveTrains {
         background: true,
         backgroundPadding: [8, 4],
         backgroundBorderRadius: 7,
-        getBorderColor: [255, 255, 255, 255],
-        getBorderWidth: 2,
+        getBorderColor: (datum) => labelBorder(datum.train.train),
+        getBorderWidth: (datum) => (datum.train.delayed ? 3 : 2),
         getPixelOffset: [0, -18],
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',

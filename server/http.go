@@ -19,7 +19,7 @@ import (
 
 // REST routes, PMTiles range serving, compression, security headers and static web/dist.
 
-const attribution = "Source: iRail API · SNCB/NMBS"
+const attribution = "Source: NMBS/SNCB open data · iRail API"
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	data, err := json.Marshal(v)
@@ -68,6 +68,9 @@ type timedWriter struct {
 	wrote   bool
 }
 
+// API calls slower than this are logged as warnings; every other call only at debug level.
+const slowRequestMs = 2000
+
 var patternParam = regexp.MustCompile(`\{([^}.]+)(\.\.\.)?\}`)
 
 func routeName(pattern string) string {
@@ -90,6 +93,14 @@ func (t *timedWriter) WriteHeader(status int) {
 			ms := msSince(t.started)
 			t.app.perf.recordRest(routeName(t.r.Pattern), ms)
 			h.Set("Server-Timing", fmt.Sprintf("app;dur=%.1f", ms))
+			switch {
+			case status >= 500:
+				warnf("http: %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			case ms >= slowRequestMs:
+				warnf("http: slow %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			default:
+				debugf("http: %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			}
 		}
 	}
 	t.ResponseWriter.WriteHeader(status)
@@ -228,7 +239,8 @@ func (a *App) train(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	detail := a.engine.detail(tripID, at, r.URL.Query().Get("window") == "1")
 	var names []string
-	if trip := a.schedule.TripsByID[tripID]; trip != nil {
+	trip := a.schedule.TripsByID[tripID]
+	if trip != nil {
 		for _, s := range trip.Stops { // the full route, also when detail is a window
 			names = append(names, a.schedule.Stations[s.StopID].Name)
 		}
@@ -237,6 +249,12 @@ func (a *App) train(w http.ResponseWriter, r *http.Request) {
 	if detail == nil {
 		writeError(w, r, http.StatusNotFound, "Trip is not currently running")
 		return
+	}
+	if a.occupancy != nil {
+		occupancy := a.occupancy.forTrip(trip)
+		for i := range detail.Stops {
+			detail.Stops[i].Occupancy = occupancy[detail.Stops[i].StopID]
+		}
 	}
 	all, _ := a.disturbances.all()
 	detail.Disturbances = matchDisturbances(all, names)
@@ -256,12 +274,12 @@ func (a *App) disturbanceList(w http.ResponseWriter, r *http.Request) {
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	ready := a.feed.ready()
-	progress := "loading stations"
+	progress := "loading the timetable"
 	if ready {
 		progress = "ready"
 	}
 	body := map[string]any{
-		"mode": a.feed.mode, "irail": a.feed.status(), "activeTrains": a.engine.activeCount(),
+		"mode": a.feed.mode, "feed": a.feed.status(), "activeTrains": a.engine.activeCount(),
 		"nowMs": a.clock(), "ready": ready, "progress": progress,
 	}
 	a.mu.Unlock()

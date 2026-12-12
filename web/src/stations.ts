@@ -17,7 +17,8 @@ export interface StationLayerOptions {
   isLive: (tripId: string) => boolean;
   onSelect: (tripId: string) => void;
   /** Called when a board opens, so the train detail can close. */
-  onOpen: () => void;
+  onOpen: (stationId: string) => void;
+  onClose: () => void;
 }
 
 const BOARD_REFRESH_MS = 30_000;
@@ -173,12 +174,13 @@ export class StationLayer {
     window.clearInterval(this.boardTimer);
     this.boardToken++;
     this.options.panel.hidden = true;
+    this.options.onClose();
   }
 
   /** Open a station's departure board (map click, search result, stop in the train detail). */
   openBoard(stationId: string, name: string): void {
     this.close();
-    this.options.onOpen();
+    this.options.onOpen(stationId);
     const panel = this.options.panel;
     const closeButton = document.createElement('button');
     closeButton.type = 'button';

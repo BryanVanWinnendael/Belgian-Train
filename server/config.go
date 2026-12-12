@@ -55,6 +55,7 @@ type Config struct {
 	IRailMaxRps               float64
 	IRailUserAgent            string
 	IRailBaseURL              string
+	GTFSBaseURL               string // NMBS GTFS + GTFS-RT feed (timetable, delays, cancellations, platforms)
 	CompositionTTLBeforeMin   float64
 	CompositionTTLRunningMin  float64
 	CompositionNegativeTTLMin float64
@@ -183,6 +184,7 @@ func loadConfig(root string, lookup lookupFunc) *Config {
 		IRailMaxRps:               math.Min(iRailMaxRPS, math.Max(0.1, num("IRAIL_MAX_RPS", 2))),
 		IRailUserAgent:            str("IRAIL_USER_AGENT", "belgiantrain/0.1 (https://example.invalid; contact@example.invalid)"),
 		IRailBaseURL:              str("IRAIL_BASE_URL", "https://api.irail.be"),
+		GTFSBaseURL:               str("GTFS_BASE_URL", "https://api-management-discovery-production.azure-api.net/api/gtfs/feed/nmbssncb"),
 		CompositionTTLBeforeMin:   num("COMPOSITION_TTL_BEFORE_MIN", 30),
 		CompositionTTLRunningMin:  num("COMPOSITION_TTL_RUNNING_MIN", 120),
 		CompositionNegativeTTLMin: num("COMPOSITION_NEGATIVE_TTL_MIN", 20),

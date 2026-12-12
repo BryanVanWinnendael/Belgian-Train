@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,17 +44,21 @@ type TrainView struct {
 	Lat         *float64            `json:"lat,omitempty"`
 	Bearing     *float64            `json:"bearing,omitempty"`
 	Composition *CompositionSummary `json:"composition,omitempty"`
+	// RouteVersion changes when the trip's stops or platforms do (see routeVersion).
+	RouteVersion float64 `json:"routeVersion"`
 }
 
 type StopDetail struct {
-	StopID      string  `json:"stopId"`
-	Name        string  `json:"name"`
-	SchedArrSec float64 `json:"schedArrSec"`
-	SchedDepSec float64 `json:"schedDepSec"`
-	PredArrSec  float64 `json:"predArrSec"`
-	PredDepSec  float64 `json:"predDepSec"`
-	Skipped     bool    `json:"skipped"`
-	Occupancy   string  `json:"occupancy,omitempty"`
+	StopID          string  `json:"stopId"`
+	Name            string  `json:"name"`
+	SchedArrSec     float64 `json:"schedArrSec"`
+	SchedDepSec     float64 `json:"schedDepSec"`
+	PredArrSec      float64 `json:"predArrSec"`
+	PredDepSec      float64 `json:"predDepSec"`
+	Skipped         bool    `json:"skipped"`
+	Occupancy       string  `json:"occupancy,omitempty"`
+	Platform        string  `json:"platform,omitempty"`
+	PlatformChanged bool    `json:"platformChanged,omitempty"`
 }
 
 type TrainDetail struct {
@@ -162,6 +168,7 @@ func stateKey(v *TrainView) string {
 	s(deref(v.AtStopID))
 	s(deref(v.NextStopID))
 	f(v.SpeedKmh)
+	f(v.RouteVersion)
 	// Head lon/lat/bearing are streamed separately every tick.
 	if c := v.Composition; c != nil {
 		s(c.Source)
@@ -218,8 +225,42 @@ func (e *Engine) snapshot(nowMs float64) []*TrainView {
 			}
 		}
 	}
+	e.unstack(views, nowMs)
 	e.lastTrains = views
 	return views
+}
+
+// unstack moves a train whose head sits on another train's head, facing the same way, to just
+// behind it. Coupled trains are separate GTFS trips (IC 740 + IC 19729) and trains with an
+// unknown platform share one station node; both were drawn on top of each other.
+func (e *Engine) unstack(views []*TrainView, nowMs float64) {
+	ordered := slices.Clone(views)
+	slices.SortFunc(ordered, func(a, b *TrainView) int { return strings.Compare(a.ID, b.ID) }) // stable leader
+	taken := map[string]float64{}                                                              // head spot -> metres of train already standing there
+	for _, v := range ordered {
+		if v.Cancelled || v.Lon == nil || v.Lat == nil || v.Bearing == nil {
+			continue
+		}
+		spot := fmt.Sprintf("%.5f,%.5f,%d", *v.Lat, *v.Lon, int(math.Round(*v.Bearing/45))%8)
+		back := taken[spot]
+		length := 78.0 // the client's default train length
+		if v.Composition != nil && v.Composition.TotalLengthM > 0 {
+			length = v.Composition.TotalLengthM
+		}
+		taken[spot] = back + length + 5
+		if back == 0 {
+			continue
+		}
+		head := v.S0Meters
+		if v.State != "AT_STATION" && v.ArrMs > v.DepMs { // as headDistanceAt in shared/src/trip.ts
+			head += (v.S1Meters - v.S0Meters) * math.Max(0, math.Min(1, (nowMs-v.DepMs)/(v.ArrMs-v.DepMs)))
+		}
+		v.S0Meters, v.S1Meters = v.S0Meters-back, v.S1Meters-back
+		if trip := e.geometry.trip(v.TripID); trip != nil {
+			point, bearing := pointAtDistance(&trip.SegmentGeometry, head-back)
+			v.Lon, v.Lat, v.Bearing = ptr(point.Lon), ptr(point.Lat), ptr(bearing)
+		}
+	}
 }
 
 func (e *Engine) activeCount() int      { return len(e.lastTrains) }
@@ -239,6 +280,7 @@ func (e *Engine) viewFor(t *Trip, nowMs float64) *TrainView {
 	v := &TrainView{
 		ID: t.ID, Label: t.Label, Category: t.Category, Headsign: t.Headsign, State: "MOVING",
 		DelaySec: p.delaySec, Cancelled: p.cancelled, TripID: t.ID, UpdatedMs: nowMs, ServiceDate: t.ServiceDate,
+		RouteVersion: routeVersion(t),
 	}
 	if p.cancelled {
 		v.State = "CANCELLED"
@@ -332,15 +374,15 @@ func (e *Engine) viewFor(t *Trip, nowMs float64) *TrainView {
 
 // StationDeparture is one known train still due at a station (GET /api/stations/{id}/departures).
 type StationDeparture struct {
-	TripID    string  `json:"tripId"`
-	Label     string  `json:"label"`
-	Category  string  `json:"category"`
-	Headsign  string  `json:"headsign"`
-	TimeMs    float64 `json:"timeMs"` // scheduled departure, as on a station board
-	DelaySec  float64 `json:"delaySec"`
-	Cancelled bool    `json:"cancelled"` // whole train cancelled or this stop skipped
-	Platform        string `json:"platform,omitempty"`
-	PlatformChanged bool   `json:"platformChanged,omitempty"`
+	TripID          string  `json:"tripId"`
+	Label           string  `json:"label"`
+	Category        string  `json:"category"`
+	Headsign        string  `json:"headsign"`
+	TimeMs          float64 `json:"timeMs"` // scheduled departure, as on a station board
+	DelaySec        float64 `json:"delaySec"`
+	Cancelled       bool    `json:"cancelled"` // whole train cancelled or this stop skipped
+	Platform        string  `json:"platform,omitempty"`
+	PlatformChanged bool    `json:"platformChanged,omitempty"`
 }
 
 const maxStationDepartures = 60
@@ -404,7 +446,7 @@ func (e *Engine) detail(tripID string, nowMs float64, window bool) *TrainDetail 
 		}
 		stops[i] = StopDetail{StopID: s.StopID, Name: name, SchedArrSec: s.ArrSec, SchedDepSec: s.DepSec,
 			PredArrSec: p.stops[i].predArrSec, PredDepSec: p.stops[i].predDepSec, Skipped: p.stops[i].skipped,
-			Occupancy: s.Occupancy}
+			Occupancy: s.Occupancy, Platform: s.Platform, PlatformChanged: s.PlatformChanged}
 	}
 	if !window {
 		return &TrainDetail{TrainView: *v, Stops: stops}

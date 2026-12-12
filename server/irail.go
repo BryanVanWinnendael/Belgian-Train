@@ -229,7 +229,7 @@ func flag(v any) bool { return v == "1" || v == 1.0 || v == true }
 
 var busRe = regexp.MustCompile(`(?i)BUS`)
 
-// isTrainType: buses and other replacement services appear on liveboards but are not trains.
+// isTrainType: buses and other replacement services are not trains.
 func isTrainType(typ, vehicle string) bool {
 	return !busRe.MatchString(typ) && !busRe.MatchString(vehicle)
 }
@@ -281,27 +281,6 @@ func parseStations(payload any) []Station {
 	for _, row := range list(record(payload)["station"]) {
 		if s, ok := stationFrom(row, ""); ok {
 			out = append(out, s)
-		}
-	}
-	return out
-}
-
-type liveboardDeparture struct {
-	vehicle string
-	time    float64
-}
-
-func parseLiveboard(payload any) []liveboardDeparture {
-	var out []liveboardDeparture
-	for _, row := range list(record(record(payload)["departures"])["departure"]) {
-		info := record(row["vehicleinfo"])
-		name := text(row["vehicle"])
-		if name == "" {
-			name = text(info["name"])
-		}
-		d := liveboardDeparture{vehicle: vehicleKey(name), time: num(row["time"], 0)}
-		if d.vehicle != "" && d.time > 0 && isTrainType(text(info["type"]), d.vehicle) {
-			out = append(out, d)
 		}
 	}
 	return out
@@ -415,6 +394,71 @@ func parseVehicle(payload any) *parsedVehicle {
 	return &parsedVehicle{vehicle: vehicle, category: typ, label: label, serviceDate: connectionDate, stops: stops}
 }
 
+// OccupancyCache: SNCB's occupancy forecast is not in GTFS, so opening a train fetches its iRail
+// /v1/vehicle in the background (one request per train per 5 min); the panel's next refresh shows it.
+type OccupancyCache struct {
+	client  *IrailClient
+	clock   func() float64
+	mu      sync.Mutex
+	entries map[string]*occupancyEntry // by trip id
+}
+
+type occupancyEntry struct {
+	byStation map[string]string // replaced, never mutated
+	untilMs   float64
+	loading   bool
+}
+
+const (
+	occupancyTTLMs   = 5 * 60_000.0
+	occupancyRetryMs = 60_000.0
+)
+
+func (o *OccupancyCache) forTrip(t *Trip) map[string]string {
+	now := o.clock()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	e := o.entries[t.ID]
+	if e == nil {
+		if len(o.entries) > 500 {
+			for id, old := range o.entries {
+				if !old.loading && old.untilMs < now {
+					delete(o.entries, id)
+				}
+			}
+		}
+		e = &occupancyEntry{}
+		o.entries[t.ID] = e
+	}
+	if !e.loading && e.untilMs <= now {
+		e.loading = true
+		go o.fetch(e, t.Vehicle, t.ServiceDate)
+	}
+	return e.byStation
+}
+
+func (o *OccupancyCache) fetch(e *occupancyEntry, vehicle, serviceDate string) {
+	byStation := map[string]string{}
+	res, err := o.client.get("/v1/vehicle", map[string]string{"id": "BE.NMBS." + vehicle, "date": irailDate(serviceDate)})
+	if err == nil {
+		if parsed := parseVehicle(res.body); parsed != nil {
+			for _, s := range parsed.stops {
+				if s.occupancy != "" {
+					byStation[s.station.ID] = s.occupancy
+				}
+			}
+		}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	e.loading = false
+	if len(byStation) == 0 {
+		e.untilMs = o.clock() + occupancyRetryMs
+		return
+	}
+	e.byStation, e.untilMs = byStation, o.clock()+occupancyTTLMs
+}
+
 // ---- fixture.ts ----
 // Offline stand-in for api.irail.be (tests, e2e, demos). It answers through an
 // http.RoundTripper, so the same client, parser and feed code run as in production.
@@ -449,8 +493,6 @@ func loadFixture(path string) (*irailFixture, error) {
 	var f irailFixture
 	return &f, json.Unmarshal(data, &f)
 }
-
-const liveboardWindowSec = 3 * 3600
 
 type fixtureTransport struct {
 	fixture  *irailFixture
@@ -567,41 +609,6 @@ func (t *fixtureTransport) vehicle(id, date string) (int, any) {
 	}
 }
 
-func (t *fixtureTransport) liveboard(stationID string) (int, any) {
-	station, ok := t.stations[stationID]
-	if !ok {
-		return 400, jsonObj{"error": 400, "message": "Unknown station"}
-	}
-	nowSec := t.clock() / 1000
-	departures := []any{}
-	for _, serviceDate := range relevantServiceDates(t.clock()) {
-		for _, trip := range t.fixture.Trips {
-			for index, stop := range trip.Stops {
-				if stop.Station != stationID || index == len(trip.Stops)-1 {
-					continue
-				}
-				_, dep := fixtureStopTimes(stop, serviceDate)
-				if math.Abs(dep-nowSec) > liveboardWindowSec {
-					continue
-				}
-				last := t.stations[trip.Stops[len(trip.Stops)-1].Station]
-				number := leadingLettersRe.ReplaceAllString(trip.Vehicle, "")
-				typ := leadingLettersRe.FindString(trip.Vehicle)
-				departures = append(departures, jsonObj{
-					"id": strconv.Itoa(len(departures)), "station": last.Name, "stationinfo": stationInfo(last),
-					"time": fmtNum(dep), "delay": fmtNum(stop.Delay), "canceled": fmtFlag(trip.Canceled || stop.Canceled),
-					"left": "0", "isExtra": "0", "vehicle": "BE.NMBS." + trip.Vehicle,
-					"vehicleinfo": jsonObj{"name": "BE.NMBS." + trip.Vehicle, "shortname": typ + " " + number, "number": number, "type": typ},
-				})
-			}
-		}
-	}
-	return 200, jsonObj{
-		"version": "1.4", "station": station.Name, "stationinfo": stationInfo(station),
-		"departures": jsonObj{"number": strconv.Itoa(len(departures)), "departure": departures},
-	}
-}
-
 func (t *fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	params := req.URL.Query()
 	status, body := 404, any(jsonObj{"error": 404, "message": "Not in fixture"})
@@ -612,8 +619,6 @@ func (t *fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			rows = append(rows, stationInfo(s))
 		}
 		status, body = 200, jsonObj{"version": "1.4", "station": rows}
-	case "/v1/liveboard":
-		status, body = t.liveboard(params.Get("id"))
 	case "/v1/vehicle":
 		status, body = t.vehicle(params.Get("id"), params.Get("date"))
 	case "/v1/disturbances":

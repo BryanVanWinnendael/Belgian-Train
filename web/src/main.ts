@@ -8,12 +8,14 @@ import {
   type CompactServerMessage,
   type Health,
   type Station,
+  type StopDetail,
   type TrainDetail,
   type TrainView,
 } from '@belgiantrain/shared';
 import { api, type AppConfig } from './api.js';
 import {
   createMap,
+  FLAT_PITCH,
   enforceMapView,
   updateMinZoom,
   TerrainElevation,
@@ -76,7 +78,10 @@ app.innerHTML = `
     <p id="empty" class="empty" hidden>No trains match these filters.</p>
   </div>
 
-  <div class="control-stack" role="toolbar" aria-label="Map controls">
+  <div id="control-stack" class="control-stack" role="toolbar" aria-label="Map controls">
+    <button id="tools-toggle" class="control" type="button" aria-label="Hide map tools" aria-expanded="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6 1.4 1.4Z"/></svg>
+    </button>
     <button id="compass" class="control" type="button" aria-label="Reset bearing and pitch">
       <span id="compass-needle" class="compass-needle" aria-hidden="true">▲</span>
     </button>
@@ -171,6 +176,16 @@ const compass = document.querySelector<HTMLButtonElement>('#compass')!;
 const compassNeedle = document.querySelector<HTMLSpanElement>('#compass-needle')!;
 const dimensionButton = document.querySelector<HTMLButtonElement>('#dimension')!;
 const darkButton = document.querySelector<HTMLButtonElement>('#dark-mode')!;
+const toolsToggle = document.querySelector<HTMLButtonElement>('#tools-toggle')!;
+
+function setToolsCollapsed(collapsed: boolean): void {
+  document.querySelector('#control-stack')!.classList.toggle('collapsed', collapsed);
+  toolsToggle.setAttribute('aria-expanded', String(!collapsed));
+  toolsToggle.setAttribute('aria-label', collapsed ? 'Show map tools' : 'Hide map tools');
+  localStorage.setItem('belgiantrain.toolsCollapsed', String(collapsed));
+}
+setToolsCollapsed(localStorage.getItem('belgiantrain.toolsCollapsed') === 'true');
+toolsToggle.addEventListener('click', () => setToolsCollapsed(toolsToggle.getAttribute('aria-expanded') === 'true'));
 const layersButton = document.querySelector<HTMLButtonElement>('#layers')!;
 const layersMenu = document.querySelector<HTMLDivElement>('#layers-menu')!;
 const locateButton = document.querySelector<HTMLButtonElement>('#locate')!;
@@ -320,13 +335,13 @@ function escapeHtml(value: string): string {
 }
 
 /** Open a station's departure board and fly the map to it. */
-function goToStation(id: string): void {
+function goToStation(id: string, minZoom = 14): void {
   const station = live?.stations.get(id);
   if (!station || !stationLayer) return;
   stationLayer.openBoard(id, station.name); // also closes the train detail
   mapInstance?.flyTo({
     center: [station.lon, station.lat],
-    zoom: Math.max(mapInstance.getZoom(), 14),
+    zoom: Math.max(mapInstance.getZoom(), minZoom),
     padding: mapPadding(true), // keep the station clear of the board
     duration: animationDuration(),
   });
@@ -435,7 +450,28 @@ function renderList(): void {
   emptyNote.hidden = visible.length + stationHits.length > 0;
 }
 
+/** Shared links: ?train=<trip id> or ?station=<station id> reopens what was selected. */
+const sharedLink = new URLSearchParams(location.search);
+let pendingTrain = sharedLink.get('train');
+let pendingStation = sharedLink.get('station');
+const SHARED_LINK_ZOOM = 15; // close enough to see the cars or the station's tracks
+let resolveMapReady: () => void = () => {};
+/** Camera moves before the map's first load get lost, so shared links wait for it. */
+const mapReady = new Promise<void>((resolve) => (resolveMapReady = resolve));
+
+function setShareParam(key: 'train' | 'station', id: string | null): void {
+  const url = new URL(location.href);
+  if (id) {
+    url.searchParams.delete(key === 'train' ? 'station' : 'train');
+    url.searchParams.set(key, id);
+  } else {
+    url.searchParams.delete(key);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+
 function selectTrain(id: string | null, fly = true): void {
+  setShareParam('train', id);
   detailId = id;
   if (live) live.selectedId = id;
   document.body.classList.toggle('detail-open', id !== null);
@@ -588,6 +624,12 @@ const PERSON_SVG =
   '<svg viewBox="0 0 10 14" aria-hidden="true"><circle cx="5" cy="3" r="2.6"/><path d="M0.6 14v-3.6C0.6 8 2.6 6.6 5 6.6S9.4 8 9.4 10.4V14z"/></svg>';
 
 /** Three person icons, filled up to the forecast level (none for unknown). */
+function platformTag(stop: StopDetail): string {
+  if (!stop.platform || stop.skipped) return '';
+  const title = stop.platformChanged ? 'Platform changed' : 'Platform';
+  return `<span class="stop-platform${stop.platformChanged ? ' changed' : ''}" title="${title}">Pl. ${escapeHtml(stop.platform)}</span>`;
+}
+
 function occupancyIcons(level: keyof typeof OCCUPANCY_LABEL | undefined): string {
   const filled = level ? { low: 1, medium: 2, high: 3 }[level] : 0;
   return [1, 2, 3].map((i) => PERSON_SVG.replace('<svg', `<svg class="${i <= filled ? 'on' : ''}"`)).join('');
@@ -655,7 +697,7 @@ function renderStops(train: TrainDetail): void {
         <span class="stop-time">${epochToLocalTime(time)}${scheduled}</span>
         <span class="stop-body">
           <button class="stop-name stop-link" type="button" data-stop="${escapeHtml(stop.stopId)}" title="Departures at ${escapeHtml(stop.name)}">${escapeHtml(stop.name)}</button>
-          <span class="stop-tags">${badge}${occ}</span>
+          <span class="stop-tags">${platformTag(stop)}${badge}${occ}</span>
         </span>
       </li>`;
     })
@@ -678,10 +720,7 @@ function renderDetailFooter(train: TrainDetail): void {
   detailDisturbanceCount.textContent = `(${matched.length})`;
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
-  const notes = [
-    'Times are real-time predictions where available, otherwise the timetable.',
-    'Position and speed are estimated from the timetable and delays — this train has no public GPS feed.',
-  ];
+  const notes: string[] = [];
   if (composition?.source === 'estimated') {
     notes.push('The composition is a placeholder estimate until iRail returns the real units.');
   }
@@ -689,6 +728,7 @@ function renderDetailFooter(train: TrainDetail): void {
     notes.push('The route on the map is an approximate straight line between these stations.');
   }
   detailNote.textContent = notes.join(' ');
+  detailNote.hidden = notes.length === 0;
   const source = ['Source: SNCB/NMBS · iRail'];
   if (composition) source.push(composition.source === 'estimated' ? 'composition estimated' : `composition ${composition.source}`);
   detailSource.textContent = source.join(' · ');
@@ -708,11 +748,17 @@ function followLoop(): void {
 }
 
 function pitchMode(): '2d' | '3d' {
-  return (mapInstance?.getPitch() ?? 0) >= 20 ? '3d' : '2d';
+  return (mapInstance?.getPitch() ?? 0) >= FLAT_PITCH ? '3d' : '2d';
 }
+
+let shownMode: '2d' | '3d' | null = null;
 
 function updateDimensionButton(): void {
   if (!mapInstance) return;
+  if (pitchMode() !== shownMode) {
+    shownMode = pitchMode();
+    setBuildingsVisible(buildingsEnabled);
+  }
   dimensionButton.textContent = pitchMode() === '3d' ? '2D' : '3D';
   dimensionButton.setAttribute('aria-label', pitchMode() === '3d' ? 'Switch to 2D' : 'Switch to 3D');
   compassNeedle.style.transform = `rotate(${-mapInstance.getBearing()}deg)`;
@@ -837,7 +883,11 @@ async function boot(): Promise<void> {
     panel: document.querySelector<HTMLElement>('#station-board')!,
     isLive: (tripId) => Boolean(live?.get(tripId)),
     onSelect: (tripId) => selectTrain(tripId),
-    onOpen: () => selectTrain(null),
+    onOpen: (id) => {
+      selectTrain(null);
+      setShareParam('station', id);
+    },
+    onClose: () => setShareParam('station', null),
   });
 
   const reloadOverlays = (): void => {
@@ -867,6 +917,12 @@ async function boot(): Promise<void> {
     for (const station of stations) live!.stations.set(station.id, station);
     stationLayer?.attach(stations);
     renderList();
+    if (pendingStation) {
+      const id = pendingStation;
+      pendingStation = null;
+      if (live?.stations.has(id)) void mapReady.then(() => goToStation(id, SHARED_LINK_ZOOM));
+      else setShareParam('station', null);
+    }
     perf.mark('stations');
     perf.measure('stations', 'boot-start', 'stations');
   });
@@ -879,6 +935,7 @@ async function boot(): Promise<void> {
     followLoop();
     updateDimensionButton();
     if (location.search.includes('debug=1')) debugOverlay.hidden = false;
+    resolveMapReady();
   };
   if (mapLoaded) onMapLoad();
   else map.once('load', onMapLoad);
@@ -921,13 +978,23 @@ async function boot(): Promise<void> {
   dimensionButton.addEventListener('click', () => setPitchMode(pitchMode() === '3d' ? '2d' : '3d'));
   darkButton.addEventListener('click', () => {
     if (!mapOptions) return;
-    const next = !mapOptions.dark;
-    mapOptions.dark = next;
-    mapOptions.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
-    darkButton.setAttribute('aria-pressed', String(next));
-    document.body.classList.toggle('dark', next);
-    localStorage.setItem('belgiantrain.dark', String(next));
-    setDarkMode(map, mapOptions, next);
+    const options = mapOptions;
+    const swap = (): Promise<void> => {
+      const next = !options.dark;
+      options.dark = next;
+      options.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
+      darkButton.setAttribute('aria-pressed', String(next));
+      document.body.classList.toggle('dark', next);
+      localStorage.setItem('belgiantrain.dark', String(next));
+      setDarkMode(map, options, next);
+      // Hold the crossfade until the new style has drawn, but never freeze the page long.
+      return new Promise((resolve) => {
+        map.once('idle', () => resolve());
+        window.setTimeout(resolve, 1500);
+      });
+    };
+    if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
+    else void swap();
   });
   layersButton.addEventListener('click', () => {
     const open = layersMenu.hidden;
@@ -1040,9 +1107,12 @@ async function boot(): Promise<void> {
 
 function setBuildingsVisible(visible: boolean): void {
   if (!mapInstance) return;
+  const flat = pitchMode() === '2d';
   for (const id of ['building-3d', 'buildings-3d', '3d-buildings']) {
-    if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+    if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, 'visibility', visible && !flat ? 'visible' : 'none');
   }
+  // 2D shows the basemap's flat footprints at every zoom instead of the extrusions.
+  if (mapInstance.getLayer('building')) mapInstance.setLayerZoomRange('building', 13, visible && flat ? 24 : 14);
 }
 
 async function refreshHealth(): Promise<void> {
@@ -1054,19 +1124,15 @@ async function refreshHealth(): Promise<void> {
       if (loading.isConnected) loading.textContent = 'Loading the timetable…';
       return;
     }
-    const irail = health.irail;
+    const feed = health.feed;
     if (health.mode === 'fixture') {
       freshnessPill.textContent = 'offline fixture';
-    } else if (irail.stale) {
-      freshnessPill.textContent = `iRail stale (${Math.round(irail.ageSec ?? 0)}s)`;
+    } else if (feed.stale) {
+      freshnessPill.textContent = feed.ageSec === null ? 'live data loading…' : `live data stale (${Math.round(feed.ageSec / 60)} min)`;
     } else {
-      // How old the oldest running train's data is: the accuracy the request rate buys.
-      const oldest = irail.oldestRunningAgeSec;
-      freshnessPill.textContent = oldest === null ? 'iRail live' : `iRail live · ≤${Math.round(oldest / 60)} min old`;
+      freshnessPill.textContent = `data ${Math.round(feed.ageSec ?? 0)}s old`;
     }
-    freshnessPill.title =
-      `${irail.trips} trips, ${irail.stations} stations, ${irail.requestsPerSec} req/s` +
-      (irail.discoveryCycleSec === null ? '' : `, liveboards every ${irail.discoveryCycleSec}s`);
+    freshnessPill.title = `NMBS GTFS-RT, polled every ${feed.pollSec}s · ${feed.trips} trips, ${feed.stations} stations`;
   } catch {
     freshnessPill.textContent = 'server unreachable';
   }
@@ -1092,6 +1158,16 @@ function connect(liveTrains: LiveTrains): void {
       liveTrains.setSnapshot({ mode: message.mode, trains, nowMs: message.serverNowMs });
       perf.mark('first-trains');
       perf.measure('first-trains', 'boot-start', 'first-trains');
+      if (pendingTrain) {
+        const id = pendingTrain;
+        pendingTrain = null;
+        if (liveTrains.get(id)) {
+          selectTrain(id, false);
+          void mapReady.then(() => liveTrains.flyTo(id, SHARED_LINK_ZOOM));
+        } else {
+          selectTrain(null); // a link to a train that has finished just opens the map
+        }
+      }
       serverReady = true;
     } else {
       decoder.applyDictionary(message.dict);

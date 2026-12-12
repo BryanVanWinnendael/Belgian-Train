@@ -344,7 +344,12 @@ export function nodesWithin(nodes: Node[], point: Node, radiusM: number): number
  * `from`/`to` may be candidate sets (multi-source/multi-target): a station snapped to the far
  * track of a double-track line would otherwise force a detour to the next crossover and back.
  */
-export function shortestPath(graph: RailGraph, from: number | number[], to: number | number[]): number[] | null {
+export function shortestPath(
+  graph: RailGraph,
+  from: number | number[],
+  to: number | number[],
+  cost?: (from: number, to: number, metres: number) => number,
+): number[] | null {
   const sources = Array.isArray(from) ? from : [from];
   const targets = new Set(Array.isArray(to) ? to : [to]);
   const shared = sources.find((node) => targets.has(node));
@@ -365,7 +370,8 @@ export function shortestPath(graph: RailGraph, from: number | number[], to: numb
     if (distance > (distances.get(node) ?? Number.POSITIVE_INFINITY)) continue;
     for (let e = adjacency.start[node]!; e < adjacency.start[node + 1]!; e += 1) {
       const next = adjacency.next[e]!;
-      const candidate = distance + adjacency.weight[e]!;
+      const metres = adjacency.weight[e]!;
+      const candidate = distance + (cost ? cost(node, next, metres) : metres);
       if (candidate < (distances.get(next) ?? Number.POSITIVE_INFINITY)) {
         distances.set(next, candidate);
         previous.set(next, node);
@@ -381,4 +387,82 @@ export function shortestPath(graph: RailGraph, from: number | number[], to: numb
     cursor = previous.get(cursor);
   }
   return path.reverse();
+}
+
+const KEEP_LEFT_MIN_M = 2; // closer than this is the same track
+const KEEP_LEFT_MAX_M = 15; // double track is ~4 m apart, four-track lines up to ~12 m
+const KEEP_LEFT_PENALTY = 0.25; // extra cost per metre on any track not left of the plain route
+const KEEP_LEFT_SWITCH_M = 150; // fixed cost of moving onto a left track, so short sidings aren't worth it
+
+/**
+ * Re-routes `path` onto the parallel track to its left wherever there is one. Belgian trains run
+ * on the left; the plain shortest path puts both directions on the same track.
+ * Mirrors keepLeft in server/graph.go.
+ */
+export function keepLeft(graph: RailGraph, path: number[], sources: number[], targets: number[]): number[] {
+  if (path.length < 2) return path;
+  const nodes = graph.nodes;
+  const kx = 111_320 * Math.cos((nodes[path[0]!]![0] * Math.PI) / 180);
+  const ky = 110_540;
+  const xy = (i: number): [number, number] => [nodes[i]![1] * kx, nodes[i]![0] * ky];
+  const padLat = KEEP_LEFT_MAX_M / ky;
+  const padLon = KEEP_LEFT_MAX_M / kx;
+  const cell = (deg: number) => Math.floor(deg / GRID_CELL_DEG);
+  const segments = new Map<string, number[]>(); // grid cell -> path segments within KEEP_LEFT_MAX_M
+  for (let s = 0; s + 1 < path.length; s += 1) {
+    const a = nodes[path[s]!]!;
+    const b = nodes[path[s + 1]!]!;
+    for (let la = cell(Math.min(a[0], b[0]) - padLat); la <= cell(Math.max(a[0], b[0]) + padLat); la += 1) {
+      for (let lo = cell(Math.min(a[1], b[1]) - padLon); lo <= cell(Math.max(a[1], b[1]) + padLon); lo += 1) {
+        const key = `${la},${lo}`;
+        const list = segments.get(key);
+        if (list) list.push(s);
+        else segments.set(key, [s]);
+      }
+    }
+  }
+  const grid = gridFor(nodes);
+  const left = new Set<number>();
+  for (const [key, segs] of segments) {
+    for (const i of grid.get(key) ?? []) {
+      const [px, py] = xy(i);
+      let best = Infinity;
+      let offset = 0;
+      for (const s of segs) {
+        const [ax, ay] = xy(path[s]!);
+        const [bx, by] = xy(path[s + 1]!);
+        const dx = bx - ax;
+        const dy = by - ay;
+        const length2 = dx * dx + dy * dy;
+        if (length2 === 0) continue;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length2));
+        const d = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+        if (d < best) {
+          // Positive cross product: the node is left of the direction of travel.
+          best = d;
+          offset = (dx * (py - ay) - dy * (px - ax)) / Math.sqrt(length2);
+        }
+      }
+      if (offset >= KEEP_LEFT_MIN_M && offset <= KEEP_LEFT_MAX_M && best <= offset + 1) left.add(i);
+    }
+  }
+  if (left.size === 0) return path;
+  const route = shortestPath(graph, sources, targets, (from, to, metres) => {
+    if (left.has(from) && left.has(to)) return metres;
+    if (left.has(to)) return metres * (1 + KEEP_LEFT_PENALTY) + KEEP_LEFT_SWITCH_M;
+    return metres * (1 + KEEP_LEFT_PENALTY);
+  });
+  // Never trade a sane route for a detour.
+  if (!route || route.length < 2 || pathLengthM(nodes, route) > pathLengthM(nodes, path) * 1.1 + 500) return path;
+  return route;
+}
+
+function pathLengthM(nodes: Node[], path: number[]): number {
+  let total = 0;
+  for (let k = 1; k < path.length; k += 1) {
+    const a = nodes[path[k - 1]!]!;
+    const b = nodes[path[k]!]!;
+    total += distanceM({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] });
+  }
+  return total;
 }

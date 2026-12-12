@@ -250,6 +250,154 @@ func (h *minHeap) pop() heapItem {
 
 // shortestPath is multi-source/multi-target Dijkstra; nil when unreachable.
 func (g *railGraph) shortestPath(sources, targets []int) []int {
+	return g.cheapestPath(sources, targets, nil)
+}
+
+const (
+	keepLeftMinM    = 2.0  // closer than this is the same track
+	keepLeftMaxM    = 15.0 // double track is ~4 m apart, four-track lines up to ~12 m
+	keepLeftPenalty = 0.25 // extra cost per metre on any track that is not left of the plain route
+	keepLeftSwitchM = 150  // fixed cost of moving onto a left track, so short sidings aren't worth it
+)
+
+// keepLeft re-routes `path` onto the parallel track to its left wherever there is one. Belgian
+// trains run on the left; the plain shortest path puts both directions on the same track.
+func (g *railGraph) keepLeft(path, sources, targets []int) []int {
+	if len(path) < 2 {
+		return path
+	}
+	// Local metres around the route; flat-earth is fine for 15 m offsets.
+	lat0 := g.lat[path[0]] * math.Pi / 180
+	kx, ky := 111320*math.Cos(lat0), 110540.0
+	xy := func(i int) (float64, float64) { return g.lon[i] * kx, g.lat[i] * ky }
+	padLat, padLon := keepLeftMaxM/ky, keepLeftMaxM/kx
+	segments := map[[2]int32][]int{} // grid cell -> path segments within keepLeftMaxM of it
+	for s := 0; s+1 < len(path); s++ {
+		a, b := path[s], path[s+1]
+		lo := cellOf(math.Min(g.lat[a], g.lat[b])-padLat, math.Min(g.lon[a], g.lon[b])-padLon)
+		hi := cellOf(math.Max(g.lat[a], g.lat[b])+padLat, math.Max(g.lon[a], g.lon[b])+padLon)
+		for la := lo[0]; la <= hi[0]; la++ {
+			for lo1 := lo[1]; lo1 <= hi[1]; lo1++ {
+				key := [2]int32{la, lo1}
+				segments[key] = append(segments[key], s)
+			}
+		}
+	}
+	grid := g.gridIndex()
+	left := map[int32]bool{}
+	for cell, segs := range segments {
+		for _, i := range grid[cell] {
+			px, py := xy(int(i))
+			best, offset := math.Inf(1), 0.0
+			for _, s := range segs {
+				ax, ay := xy(path[s])
+				bx, by := xy(path[s+1])
+				dx, dy := bx-ax, by-ay
+				length2 := dx*dx + dy*dy
+				if length2 == 0 {
+					continue
+				}
+				t := math.Max(0, math.Min(1, ((px-ax)*dx+(py-ay)*dy)/length2))
+				if d := math.Hypot(px-ax-t*dx, py-ay-t*dy); d < best {
+					// Positive cross product: the node is left of the direction of travel.
+					best, offset = d, (dx*(py-ay)-dy*(px-ax))/math.Sqrt(length2)
+				}
+			}
+			if offset >= keepLeftMinM && offset <= keepLeftMaxM && best <= offset+1 {
+				left[i] = true
+			}
+		}
+	}
+	if len(left) == 0 {
+		return path
+	}
+	route := g.cheapestPath(sources, targets, func(from, to int32, m float64) float64 {
+		switch {
+		case left[from] && left[to]:
+			return m
+		case left[to]:
+			return m*(1+keepLeftPenalty) + keepLeftSwitchM
+		default:
+			return m * (1 + keepLeftPenalty)
+		}
+	})
+	// Never trade a sane route for a detour.
+	if len(route) < 2 || g.pathLengthM(route) > g.pathLengthM(path)*1.1+500 {
+		return path
+	}
+	return route
+}
+
+// guessPlatformNode is for stations where OSM has no railway:track_ref: the parallel tracks within
+// 60 m are ordered across the station and platform p takes the p-th (wrapping), so trains at
+// different platforms don't stack on one node. -1 when p is not a number or there is one track.
+func (g *railGraph) guessPlatformNode(station int, platform string) int {
+	p := 0
+	for _, c := range platform {
+		if c < '0' || c > '9' {
+			break
+		}
+		p = p*10 + int(c-'0')
+	}
+	if p <= 0 {
+		return -1
+	}
+	near := g.nodesWithin(g.lat[station], g.lon[station], 60)
+	kx, ky := 111320*math.Cos(g.lat[station]*math.Pi/180), 110540.0
+	angle := func(i, j int) float64 { return math.Atan2((g.lat[j]-g.lat[i])*ky, (g.lon[j]-g.lon[i])*kx) }
+	// Main track direction; doubled angles so both directions of a track agree.
+	var sx, sy float64
+	for _, i := range near {
+		for e := g.start[i]; e < g.start[i+1]; e++ {
+			a := angle(i, int(g.next[e]))
+			sx, sy = sx+math.Cos(2*a), sy+math.Sin(2*a)
+		}
+	}
+	axis := math.Atan2(sy, sx) / 2
+	type track struct {
+		offset, along float64
+		node          int
+	}
+	var tracks []track
+	for _, i := range near {
+		parallel := g.start[i] < g.start[i+1]
+		for e := g.start[i]; e < g.start[i+1]; e++ {
+			// Skip crossover and switch nodes: they sit between tracks.
+			if d := math.Abs(math.Sin(angle(i, int(g.next[e])) - axis)); d > 0.17 {
+				parallel = false
+			}
+		}
+		if parallel {
+			x, y := (g.lon[i]-g.lon[station])*kx, (g.lat[i]-g.lat[station])*ky
+			tracks = append(tracks, track{-x*math.Sin(axis) + y*math.Cos(axis), math.Abs(x*math.Cos(axis) + y*math.Sin(axis)), i})
+		}
+	}
+	sort.Slice(tracks, func(a, b int) bool { return tracks[a].offset < tracks[b].offset })
+	var reps []track // one node per track: the one nearest the station along the line
+	for k, t := range tracks {
+		switch {
+		case k == 0 || t.offset-tracks[k-1].offset > 2.5:
+			reps = append(reps, t)
+		case t.along < reps[len(reps)-1].along:
+			reps[len(reps)-1] = t
+		}
+	}
+	if len(reps) < 2 {
+		return -1
+	}
+	return reps[(p-1)%len(reps)].node
+}
+
+func (g *railGraph) pathLengthM(path []int) float64 {
+	total := 0.0
+	for k := 1; k < len(path); k++ {
+		total += haversine(g.lat[path[k-1]], g.lon[path[k-1]], g.lat[path[k]], g.lon[path[k]])
+	}
+	return total
+}
+
+// cheapestPath is shortestPath with edge costs from cost(from, to, metres) when cost is not nil.
+func (g *railGraph) cheapestPath(sources, targets []int, cost func(from, to int32, m float64) float64) []int {
 	targetSet := make(map[int]struct{}, len(targets))
 	for _, t := range targets {
 		targetSet[t] = struct{}{}
@@ -296,7 +444,11 @@ func (g *railGraph) shortestPath(sources, targets []int) []int {
 		}
 		for e := g.start[node]; e < g.start[node+1]; e++ {
 			next := g.next[e]
-			candidate := item.d + g.weight[e]
+			w := g.weight[e]
+			if cost != nil {
+				w = cost(node, int32(next), w)
+			}
+			candidate := item.d + w
 			if candidate < g.dist[next] {
 				if math.IsInf(g.dist[next], 1) {
 					g.touched = append(g.touched, int32(next))
