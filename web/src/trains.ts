@@ -87,8 +87,21 @@ export interface LiveOptions {
   onViewport?: (bounds: [number, number, number, number], zoom: number, pitch: number) => void;
 }
 
+function delayRgb(delaySec: number): Rgb {
+  return delaySec >= 300 ? [230, 76, 60] : [232, 162, 28];
+}
+
 function delayCss(delaySec: number): string {
-  return delaySec >= 300 ? 'rgb(230,76,60)' : 'rgb(232,162,28)';
+  return `rgb(${delayRgb(delaySec).join(',')})`;
+}
+
+/** Zoomed-in labels: "IC 2133 +7'" plus a delay-coloured border, the same colours as the dot ring. */
+function trainLabel(train: TrainView): string {
+  return train.delaySec >= 60 ? `${train.label} +${Math.round(train.delaySec / 60)}'` : train.label;
+}
+
+function labelBorder(train: TrainView): Rgba {
+  return train.delaySec >= 60 ? [...delayRgb(train.delaySec), 255] : [255, 255, 255, 255];
 }
 
 const DOT_SOURCE = 'train-dots';
@@ -450,7 +463,7 @@ export class LiveTrains {
         color,
         rgb,
         textColor: readableText(rgb),
-        label: train.label,
+        label: trainLabel(train),
         delayed: train.delaySec >= 60,
         estimated,
         dotOpacity: 0,
@@ -469,7 +482,7 @@ export class LiveTrains {
     frame.color = color;
     frame.rgb = rgb;
     frame.textColor = readableText(rgb);
-    frame.label = train.label;
+    frame.label = trainLabel(train);
     frame.delayed = train.delaySec >= 60;
     frame.estimated = estimated;
     frame.dotOpacity = lod.dotOpacity;
@@ -638,8 +651,8 @@ export class LiveTrains {
         background: true,
         backgroundPadding: [8, 4],
         backgroundBorderRadius: 7,
-        getBorderColor: [255, 255, 255, 255],
-        getBorderWidth: 2,
+        getBorderColor: (frame) => labelBorder(frame.train),
+        getBorderWidth: (frame) => (frame.delayed ? 3 : 2),
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
         billboard: true,
@@ -667,8 +680,8 @@ export class LiveTrains {
         background: true,
         backgroundPadding: [8, 4],
         backgroundBorderRadius: 7,
-        getBorderColor: [255, 255, 255, 255],
-        getBorderWidth: 2,
+        getBorderColor: (datum) => labelBorder(datum.train.train),
+        getBorderWidth: (datum) => (datum.train.delayed ? 3 : 2),
         getPixelOffset: [0, -18],
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
