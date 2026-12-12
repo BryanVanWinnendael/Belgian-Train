@@ -590,6 +590,22 @@ export class LiveTrains {
         opacity: 0.8,
         parameters: { depthCompare: 'always' },
       }),
+      // X-ray pass: a faint copy that ignores depth, so cars behind buildings still show.
+      // The normal pass below covers it wherever the car is in plain view.
+      ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
+        (mesh) =>
+          new IndexedMeshLayer<CarDatum>({
+            id: `train-cars-xray-${mesh}`,
+            data: carData.filter((datum) => datum.mesh === mesh),
+            mesh: TRAIN_MESHES[mesh],
+            getPosition: (datum) => datum.position,
+            getOrientation: (datum) => datum.orientation,
+            getScale: (datum) => datum.scale,
+            getColor: (datum) => datum.color,
+            opacity: 0.45,
+            parameters: { depthCompare: 'always', depthWriteEnabled: false },
+          }),
+      ),
       ...(Object.keys(TRAIN_MESHES) as Array<keyof typeof TRAIN_MESHES>).map(
         (mesh) =>
           new IndexedMeshLayer<CarDatum>({
@@ -629,6 +645,7 @@ export class LiveTrains {
         billboard: true,
         fontFamily: 'Inter, system-ui, sans-serif',
         fontWeight: 700,
+        parameters: { depthCompare: 'always' },
         pickable: true,
         onClick: (info: PickingInfo) => {
           this.pick((info.object as FrameTrain | undefined)?.id ?? null);

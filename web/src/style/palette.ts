@@ -82,7 +82,7 @@ export function applyPalette(base: unknown, palette: Palette): Json {
       setPaint(layer, 'fill-outline-color', palette.buildingSide);
     } else if (id === 'building-3d') {
       setPaint(layer, 'fill-extrusion-color', palette.buildingTop);
-      setPaint(layer, 'fill-extrusion-opacity', 0.92);
+      setPaint(layer, 'fill-extrusion-opacity', 0.6);
       setPaint(layer, 'fill-extrusion-vertical-gradient', false);
       layer.minzoom = 14;
     } else if (id.startsWith('boundary')) {
