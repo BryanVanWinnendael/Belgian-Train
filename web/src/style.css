@@ -34,6 +34,54 @@ body.dark {
   box-sizing: border-box;
 }
 
+/* Thin, track-less scrollbars. Chrome/Edge/Safari use ::-webkit-scrollbar (no arrow buttons);
+   Firefox lacks it and gets the standard properties. Chrome would drop the webkit rules if it
+   saw the standard ones, and then draw arrows on Windows, hence the @supports gate.
+   --scroll-thumb is for Firefox; the webkit rules below repeat the colours. */
+:root {
+  --scroll-thumb: rgba(28, 32, 36, 0.24);
+}
+
+body.dark {
+  --scroll-thumb: rgba(255, 255, 255, 0.22);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Literal colours: Chrome does not resolve var() inside scrollbar pseudo-elements. */
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(28, 32, 36, 0.24) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(28, 32, 36, 0.42);
+}
+
+body.dark ::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+body.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.4);
+}
+
 html,
 body,
 #app {
