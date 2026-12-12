@@ -156,6 +156,8 @@ type Feed struct {
 	rtFetchMs     float64
 	rtGeneratedMs float64
 	errors        int
+	rtFailures    int  // realtime polls failed in a row
+	rtLogged      bool // the first good poll was logged
 
 	stopCh chan struct{}
 	done   chan struct{}
@@ -359,9 +361,28 @@ func (f *Feed) liveStep() {
 	}
 	f.lastPoll = time.Now()
 	if err := f.pollRealtime(); err != nil {
-		f.failed("realtime", err) // trains keep the last known delays
+		// Trains keep the last known delays. Warn once per outage, not on every poll.
+		if f.rtFailures == 0 {
+			f.failed("realtime", err)
+		} else {
+			debugf("gtfs: realtime still failing (%d in a row): %v", f.rtFailures+1, err)
+		}
+		f.rtFailures++
+	} else {
+		if f.rtFailures > 0 || !f.rtLogged {
+			f.log("gtfs: realtime ok, %d trips with live updates%s", len(f.rt.trips), recoveredNote(f.rtFailures))
+		}
+		f.rtFailures, f.rtLogged = 0, true
+		debugf("gtfs: realtime poll ok, %d trips with live updates, feed %.0f s old", len(f.rt.trips), (f.clock()-f.rt.generatedMs)/1000)
 	}
 	f.rebuild(f.clock())
+}
+
+func recoveredNote(failures int) string {
+	if failures == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (back after %d failed polls)", failures)
 }
 
 func (f *Feed) loadTimetable(now float64) error {

@@ -54,6 +54,7 @@ type GeometryService struct {
 	graphUsed   time.Time
 	dirty       bool
 	loadMs      float64
+	snapWarned  map[string]bool
 }
 
 func newGeometryService(cfg *Config, mu *sync.Mutex, schedule *Schedule, log, warn func(string, ...any)) *GeometryService {
@@ -159,7 +160,7 @@ func (g *GeometryService) get(from, to string) *SegmentGeometry {
 	if geometry.Approximate {
 		suffix = " (approximate straight line)"
 	}
-	g.log("geometry %s %s → %s: %d pts, %.1f km%s; totals osm=%d straight=%d", level, from, to, len(geometry.Points), geometry.LengthM/1000, suffix, g.osm, g.straight)
+	debugf("geometry %s %s -> %s: %d pts, %.1f km%s; totals osm=%d straight=%d", level, from, to, len(geometry.Points), geometry.LengthM/1000, suffix, g.osm, g.straight)
 	return geometry
 }
 
@@ -271,7 +272,7 @@ func (g *GeometryService) logStartup() {
 			"Build it with: npm run rail-graph -- --url https://overpass-api.de/api/interpreter", g.graphFile)
 	}
 	if g.cfg.GeometryMode == "auto" {
-		g.log("geometry preference: OSM rail graph → straight line (approximate)")
+		g.log("geometry preference: OSM rail graph -> straight line (approximate)")
 	} else {
 		g.log("geometry preference: forced straight lines")
 	}
@@ -299,9 +300,9 @@ func (g *GeometryService) fromOsm(from, to string, a, b Station, id string) *Seg
 		fc, tc := component[fromNode], component[toNode]
 		note := ""
 		if fc != tc {
-			note = " — graph is disconnected between them"
+			note = " - graph is disconnected between them"
 		}
-		g.warn("geometry: no rail path %s → %s; %s is in component %d (%d nodes), %s in component %d (%d nodes)%s",
+		g.warn("geometry: no rail path %s -> %s; %s is in component %d (%d nodes), %s in component %d (%d nodes)%s",
 			from, to, from, fc, sizes[fc], to, tc, sizes[tc], note)
 		return nil
 	}
@@ -313,9 +314,14 @@ func (g *GeometryService) fromOsm(from, to string, a, b Station, id string) *Seg
 }
 
 func (g *GeometryService) logSnapFailure(stopID string, node int, distance float64) {
-	if node >= 0 {
+	// Once per stop: border stations (Lille, Aachen, Paris) miss the graph on every route.
+	if node >= 0 || g.snapWarned[stopID] {
 		return
 	}
+	if g.snapWarned == nil {
+		g.snapWarned = map[string]bool{}
+	}
+	g.snapWarned[stopID] = true
 	name := stopID
 	if s, ok := g.schedule.Stations[stopID]; ok {
 		name = s.Name

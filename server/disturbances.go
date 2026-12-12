@@ -66,8 +66,12 @@ func (s *DisturbanceService) refresh() {
 	}
 	parsed := parseDisturbances(res.body)
 	s.mu.Lock()
+	changed := len(parsed) != len(s.list) || !s.loaded
 	s.list, s.loaded = parsed, true
 	s.mu.Unlock()
+	if changed {
+		infof("disturbances: %d active", len(parsed))
+	}
 }
 
 func (s *DisturbanceService) all() ([]Disturbance, bool) {

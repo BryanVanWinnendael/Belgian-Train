@@ -68,6 +68,9 @@ type timedWriter struct {
 	wrote   bool
 }
 
+// API calls slower than this are logged as warnings; every other call only at debug level.
+const slowRequestMs = 2000
+
 var patternParam = regexp.MustCompile(`\{([^}.]+)(\.\.\.)?\}`)
 
 func routeName(pattern string) string {
@@ -90,6 +93,14 @@ func (t *timedWriter) WriteHeader(status int) {
 			ms := msSince(t.started)
 			t.app.perf.recordRest(routeName(t.r.Pattern), ms)
 			h.Set("Server-Timing", fmt.Sprintf("app;dur=%.1f", ms))
+			switch {
+			case status >= 500:
+				warnf("http: %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			case ms >= slowRequestMs:
+				warnf("http: slow %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			default:
+				debugf("http: %s %s -> %d (%.0f ms)", t.r.Method, t.r.URL.RequestURI(), status, ms)
+			}
 		}
 	}
 	t.ResponseWriter.WriteHeader(status)

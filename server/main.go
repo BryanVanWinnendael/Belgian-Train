@@ -33,19 +33,38 @@ type App struct {
 	occupancy    *OccupancyCache // nil in fixture mode, where trips carry their occupancy
 }
 
+// LOG_LEVEL: debug < info < warn < error/fatal/silent (the last three print no warnings).
+const (
+	levelDebug = iota
+	levelInfo
+	levelWarn
+	levelQuiet
+)
+
+var logLevel = levelInfo
+
+func logAt(min int, tag, format string, args ...any) {
+	if logLevel <= min {
+		log.Printf(tag+" "+format, args...)
+	}
+}
+
+func debugf(format string, args ...any) { logAt(levelDebug, "DEBUG", format, args...) }
+func infof(format string, args ...any)  { logAt(levelInfo, "INFO", format, args...) }
+func warnf(format string, args ...any)  { logAt(levelWarn, "WARN", format, args...) }
+
 func loggers(level string) (info, warn func(string, ...any)) {
-	quiet := level == "warn" || level == "error" || level == "fatal" || level == "silent"
-	info = func(format string, args ...any) {
-		if !quiet {
-			log.Printf("INFO "+format, args...)
-		}
+	switch level {
+	case "debug":
+		logLevel = levelDebug
+	case "warn":
+		logLevel = levelWarn
+	case "error", "fatal", "silent":
+		logLevel = levelQuiet
+	default:
+		logLevel = levelInfo
 	}
-	warn = func(format string, args ...any) {
-		if level != "error" && level != "fatal" && level != "silent" {
-			log.Printf("WARN "+format, args...)
-		}
-	}
-	return info, warn
+	return infof, warnf
 }
 
 func buildApp(cfg *Config) (*App, error) {
@@ -107,6 +126,7 @@ func buildApp(cfg *Config) (*App, error) {
 	app.hub = newHub(app)
 	app.feed.wanted = app.hub.hasClients
 	perf.phase("ready", msSince(bootStart))
+	info("ready in %.0f ms (%s mode, log level %s)", msSince(bootStart), mode, cfg.LogLevel)
 	return app, nil
 }
 
@@ -166,12 +186,13 @@ func main() {
 	server := &http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
+		infof("shutting down")
 		app.hub.closeAll()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("INFO server listening on http://0.0.0.0:%d", cfg.Port)
+	infof("server listening on http://0.0.0.0:%d", cfg.Port)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("listen: %v", err)
 	}
