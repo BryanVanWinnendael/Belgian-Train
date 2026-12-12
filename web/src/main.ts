@@ -334,13 +334,13 @@ function escapeHtml(value: string): string {
 }
 
 /** Open a station's departure board and fly the map to it. */
-function goToStation(id: string): void {
+function goToStation(id: string, minZoom = 14): void {
   const station = live?.stations.get(id);
   if (!station || !stationLayer) return;
   stationLayer.openBoard(id, station.name); // also closes the train detail
   mapInstance?.flyTo({
     center: [station.lon, station.lat],
-    zoom: Math.max(mapInstance.getZoom(), 14),
+    zoom: Math.max(mapInstance.getZoom(), minZoom),
     padding: mapPadding(true), // keep the station clear of the board
     duration: animationDuration(),
   });
@@ -449,7 +449,28 @@ function renderList(): void {
   emptyNote.hidden = visible.length + stationHits.length > 0;
 }
 
+/** Shared links: ?train=<trip id> or ?station=<station id> reopens what was selected. */
+const sharedLink = new URLSearchParams(location.search);
+let pendingTrain = sharedLink.get('train');
+let pendingStation = sharedLink.get('station');
+const SHARED_LINK_ZOOM = 15; // close enough to see the cars or the station's tracks
+let resolveMapReady: () => void = () => {};
+/** Camera moves before the map's first load get lost, so shared links wait for it. */
+const mapReady = new Promise<void>((resolve) => (resolveMapReady = resolve));
+
+function setShareParam(key: 'train' | 'station', id: string | null): void {
+  const url = new URL(location.href);
+  if (id) {
+    url.searchParams.delete(key === 'train' ? 'station' : 'train');
+    url.searchParams.set(key, id);
+  } else {
+    url.searchParams.delete(key);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+
 function selectTrain(id: string | null, fly = true): void {
+  setShareParam('train', id);
   detailId = id;
   if (live) live.selectedId = id;
   document.body.classList.toggle('detail-open', id !== null);
@@ -855,7 +876,11 @@ async function boot(): Promise<void> {
     panel: document.querySelector<HTMLElement>('#station-board')!,
     isLive: (tripId) => Boolean(live?.get(tripId)),
     onSelect: (tripId) => selectTrain(tripId),
-    onOpen: () => selectTrain(null),
+    onOpen: (id) => {
+      selectTrain(null);
+      setShareParam('station', id);
+    },
+    onClose: () => setShareParam('station', null),
   });
 
   const reloadOverlays = (): void => {
@@ -885,6 +910,12 @@ async function boot(): Promise<void> {
     for (const station of stations) live!.stations.set(station.id, station);
     stationLayer?.attach(stations);
     renderList();
+    if (pendingStation) {
+      const id = pendingStation;
+      pendingStation = null;
+      if (live?.stations.has(id)) void mapReady.then(() => goToStation(id, SHARED_LINK_ZOOM));
+      else setShareParam('station', null);
+    }
     perf.mark('stations');
     perf.measure('stations', 'boot-start', 'stations');
   });
@@ -897,6 +928,7 @@ async function boot(): Promise<void> {
     followLoop();
     updateDimensionButton();
     if (location.search.includes('debug=1')) debugOverlay.hidden = false;
+    resolveMapReady();
   };
   if (mapLoaded) onMapLoad();
   else map.once('load', onMapLoad);
@@ -1116,6 +1148,16 @@ function connect(liveTrains: LiveTrains): void {
         serverNowMs: message.serverNowMs,
         upsert,
         remove: message.remove,
+      if (pendingTrain) {
+        const id = pendingTrain;
+        pendingTrain = null;
+        if (liveTrains.get(id)) {
+          selectTrain(id, false);
+          void mapReady.then(() => liveTrains.flyTo(id, SHARED_LINK_ZOOM));
+        } else {
+          selectTrain(null); // a link to a train that has finished just opens the map
+        }
+      }
         positions,
       });
     }

@@ -20,6 +20,9 @@ async function openFilters(page: Page): Promise<void> {
   await expect(panel).toBeVisible();
 }
 
+const mapZoom = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as unknown as { __map: MapLibreMap }).__map.getZoom());
+
 async function jumpTo(page: Page, center: [number, number], zoom: number): Promise<void> {
   await page.evaluate(
     async ({ center, zoom }) => {
@@ -69,10 +72,18 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await expect(page.locator('.stop').first()).toBeVisible();
   expect(await page.locator('.stop').count()).toBeGreaterThanOrEqual(2);
 
+  // The selection is in the URL, so the link can be shared.
+  await expect(page).toHaveURL(/[?&]train=/);
+  await page.reload();
+  await expect(page.locator('#detail')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#detail-number')).toHaveText(label.split(/\s+/).slice(1).join(' '));
+  await expect.poll(() => mapZoom(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(14.9);
+
   await page.locator('#follow').click();
   await expect(page.locator('#follow')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#close-detail').click();
   await expect(page.locator('#detail')).toBeHidden();
+  await expect(page).not.toHaveURL(/[?&]train=/);
 
   // Flat by default, with a 3D/2D toggle instead of an always-3D camera.
   await expect(page.locator('#dimension')).toHaveText('3D');
@@ -98,6 +109,21 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await expect(page.locator('#reset-view')).toHaveCount(0);
   await expect(page.locator('#projection')).toHaveCount(0);
   await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('Source: NMBS/SNCB open data · iRail API');
+});
+
+test('a station board is shareable through the URL', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'same URL handling; covered by the desktop project');
+  await openApp(page);
+  await openFilters(page);
+  await page.locator('#search').fill('Brussel');
+  await page.locator('#train-list .station-result').first().click();
+  await expect(page.locator('#station-board')).toBeVisible();
+  await expect(page).toHaveURL(/[?&]station=/);
+  await page.reload();
+  await expect(page.locator('#station-board')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => mapZoom(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(14.9);
+  await page.locator('#station-board button[aria-label="Close departures"]').click();
+  await expect(page).not.toHaveURL(/[?&]station=/);
 });
 
 test('clicking a train marker on the map opens its detail', async ({ page, isMobile }) => {

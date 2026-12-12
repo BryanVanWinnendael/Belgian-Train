@@ -329,12 +329,14 @@ export class LiveTrains {
     this.trailsVisible = visible;
   }
 
-  flyTo(id: string): void {
-    const position = this.latest.get(id);
+  flyTo(id: string, minZoom = 11): void {
+    // `latest` fills once the train is drawn; right after the first snapshot use the server's head.
+    const train = this.get(id);
+    const position = this.latest.get(id) ?? (train?.lon !== undefined && train.lat !== undefined ? { lon: train.lon, lat: train.lat } : null);
     if (!position) return;
     this.map.easeTo({
       center: [position.lon, position.lat],
-      zoom: Math.max(this.map.getZoom(), 11),
+      zoom: Math.max(this.map.getZoom(), minZoom),
       duration: 900,
     });
   }
