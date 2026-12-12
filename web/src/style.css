@@ -1279,9 +1279,91 @@ div.board-train {
   }
 }
 
+/* Panels toggle `hidden`, so this entry animation replays every time one opens. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.filter-panel,
+.disturbance-panel,
+.layers-menu,
+.detail,
+.control-stack > :not(#tools-toggle) {
+  animation: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.layers-menu {
+  transform-origin: top right;
+}
+
+/* Disturbance <details>: grow open and shut where ::details-content exists; the text fades in everywhere. */
+.disturbance,
+.detail-disturbances {
+  interpolate-size: allow-keywords;
+}
+
+.disturbance::details-content,
+.detail-disturbances::details-content {
+  height: 0;
+  overflow: clip;
+  transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1), content-visibility 220ms allow-discrete;
+}
+
+.disturbance[open]::details-content,
+.detail-disturbances[open]::details-content {
+  height: auto;
+}
+
+.disturbance[open] > :not(summary),
+.detail-disturbances[open] > :not(summary) {
+  animation: pop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.filter-panel,
+.disturbance-panel {
+  transform-origin: top left;
+}
+
+.control,
+.button,
+.train,
+.filter-row,
+.board-train,
+.detail-more,
+.layers-menu label {
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.control:active,
+.button:active {
+  transform: scale(0.94);
+}
+
+/* Theme switch: main.ts crossfades the old and new look with a view transition. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 400ms;
+}
+
+@media (max-width: 760px) {
+  .detail {
+    animation: slide-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
 

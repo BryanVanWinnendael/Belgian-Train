@@ -971,13 +971,23 @@ async function boot(): Promise<void> {
   dimensionButton.addEventListener('click', () => setPitchMode(pitchMode() === '3d' ? '2d' : '3d'));
   darkButton.addEventListener('click', () => {
     if (!mapOptions) return;
-    const next = !mapOptions.dark;
-    mapOptions.dark = next;
-    mapOptions.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
-    darkButton.setAttribute('aria-pressed', String(next));
-    document.body.classList.toggle('dark', next);
-    localStorage.setItem('belgiantrain.dark', String(next));
-    setDarkMode(map, mapOptions, next);
+    const options = mapOptions;
+    const swap = (): Promise<void> => {
+      const next = !options.dark;
+      options.dark = next;
+      options.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
+      darkButton.setAttribute('aria-pressed', String(next));
+      document.body.classList.toggle('dark', next);
+      localStorage.setItem('belgiantrain.dark', String(next));
+      setDarkMode(map, options, next);
+      // Hold the crossfade until the new style has drawn, but never freeze the page long.
+      return new Promise((resolve) => {
+        map.once('idle', () => resolve());
+        window.setTimeout(resolve, 1500);
+      });
+    };
+    if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
+    else void swap();
   });
   layersButton.addEventListener('click', () => {
     const open = layersMenu.hidden;
@@ -1138,16 +1148,6 @@ function connect(liveTrains: LiveTrains): void {
       liveTrains.setSnapshot({ mode: message.mode, trains, nowMs: message.serverNowMs });
       perf.mark('first-trains');
       perf.measure('first-trains', 'boot-start', 'first-trains');
-      serverReady = true;
-    } else {
-      decoder.applyDictionary(message.dict);
-      upsert = message.upsert.map((train) => decoder.decode(train));
-      const positions = (message.positions ?? []).map((position) => decoder.decodePosition(position));
-      liveTrains.applyDiff({
-        type: 'diff',
-        serverNowMs: message.serverNowMs,
-        upsert,
-        remove: message.remove,
       if (pendingTrain) {
         const id = pendingTrain;
         pendingTrain = null;
@@ -1158,6 +1158,16 @@ function connect(liveTrains: LiveTrains): void {
           selectTrain(null); // a link to a train that has finished just opens the map
         }
       }
+      serverReady = true;
+    } else {
+      decoder.applyDictionary(message.dict);
+      upsert = message.upsert.map((train) => decoder.decode(train));
+      const positions = (message.positions ?? []).map((position) => decoder.decodePosition(position));
+      liveTrains.applyDiff({
+        type: 'diff',
+        serverNowMs: message.serverNowMs,
+        upsert,
+        remove: message.remove,
         positions,
       });
     }
