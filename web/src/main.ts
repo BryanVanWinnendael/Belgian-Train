@@ -15,6 +15,7 @@ import {
 import { api, type AppConfig } from './api.js';
 import {
   createMap,
+  FLAT_PITCH,
   enforceMapView,
   updateMinZoom,
   TerrainElevation,
@@ -747,11 +748,17 @@ function followLoop(): void {
 }
 
 function pitchMode(): '2d' | '3d' {
-  return (mapInstance?.getPitch() ?? 0) >= 20 ? '3d' : '2d';
+  return (mapInstance?.getPitch() ?? 0) >= FLAT_PITCH ? '3d' : '2d';
 }
+
+let shownMode: '2d' | '3d' | null = null;
 
 function updateDimensionButton(): void {
   if (!mapInstance) return;
+  if (pitchMode() !== shownMode) {
+    shownMode = pitchMode();
+    setBuildingsVisible(buildingsEnabled);
+  }
   dimensionButton.textContent = pitchMode() === '3d' ? '2D' : '3D';
   dimensionButton.setAttribute('aria-label', pitchMode() === '3d' ? 'Switch to 2D' : 'Switch to 3D');
   compassNeedle.style.transform = `rotate(${-mapInstance.getBearing()}deg)`;
@@ -1100,9 +1107,12 @@ async function boot(): Promise<void> {
 
 function setBuildingsVisible(visible: boolean): void {
   if (!mapInstance) return;
+  const flat = pitchMode() === '2d';
   for (const id of ['building-3d', 'buildings-3d', '3d-buildings']) {
-    if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+    if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, 'visibility', visible && !flat ? 'visible' : 'none');
   }
+  // 2D shows the basemap's flat footprints at every zoom instead of the extrusions.
+  if (mapInstance.getLayer('building')) mapInstance.setLayerZoomRange('building', 13, visible && flat ? 24 : 14);
 }
 
 async function refreshHealth(): Promise<void> {

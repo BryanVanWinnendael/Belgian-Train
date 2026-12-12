@@ -7,6 +7,9 @@ import type { GeoPoint } from '@belgiantrain/shared';
 import { darkPalette } from './style/palette.dark.js';
 import { lightPalette } from './style/palette.light.js';
 
+/** Below this pitch the map counts as 2D: flat buildings and flat trains. */
+export const FLAT_PITCH = 20;
+
 /** Our own building layers follow the palette; the body class flips before the style swap. */
 const buildingColor = (): string =>
   (document.body.classList.contains('dark') ? darkPalette : lightPalette).buildingTop;

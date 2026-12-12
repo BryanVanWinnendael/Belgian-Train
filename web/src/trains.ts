@@ -20,7 +20,7 @@ import {
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
 import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
-import type { TerrainElevation } from './map.js';
+import { FLAT_PITCH, type TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
 
@@ -102,6 +102,13 @@ function trainLabel(train: TrainView): string {
 
 function labelBorder(train: TrainView): Rgba {
   return train.delaySec >= 60 ? [...delayRgb(train.delaySec), 255] : [255, 255, 255, 255];
+}
+
+/** Flat label angle along the track (deck: degrees counter-clockwise from east), flipped to read upright on screen. */
+function uprightAngle(bearing: number, mapBearing: number): number {
+  const angle = 90 - bearing;
+  const onScreen = ((((angle + mapBearing) % 360) + 540) % 360) - 180;
+  return Math.abs(onScreen) > 90 ? angle + 180 : angle;
 }
 
 const DOT_SOURCE = 'train-dots';
@@ -539,10 +546,17 @@ export class LiveTrains {
     const zoom = this.map.getZoom();
     const center = this.map.getCenter();
     const carWidthM = Math.max(this.options.carWidthM, CAR_MIN_WIDTH_PX * metersPerPixel(center.lat, zoom));
+    // 2D: where cars would show, each train is a flat rounded band along its track instead.
+    const flat = this.map.getPitch() < FLAT_PITCH;
+    const flatTrains: FrameTrain[] = [];
     for (const frame of frames) {
       if (frame.carsOpacity <= 0.02 || !frame.trip) continue;
       if (carTrains >= this.options.maxCarTrains) break;
       carTrains += 1;
+      if (flat) {
+        flatTrains.push(frame);
+        continue;
+      }
       const composition = frame.train.composition;
       const lengths = composition?.units?.length ? composition.units : [frame.lengthM];
       const kinds = composition?.kinds?.length === lengths.length ? composition.kinds : endCabKinds(lengths.length);
@@ -575,7 +589,7 @@ export class LiveTrains {
     this.levels = {
       l0: dots.length,
       l1: pills.length,
-      l2: carLabels.length,
+      l2: carLabels.length + flatTrains.length,
     };
     this.carCount = carData.length;
 
@@ -601,6 +615,51 @@ export class LiveTrains {
         widthUnits: 'pixels',
         rounded: true,
         opacity: 0.8,
+        parameters: { depthCompare: 'always' },
+      }),
+      // Flat 2D trains: a white (or delay-coloured) casing under a line-coloured band.
+      ...[
+        { id: 'train-flat-casing', width: 18, color: (frame: FrameTrain): Rgba => labelBorder(frame.train) },
+        { id: 'train-flat', width: 13, color: (frame: FrameTrain): Rgba => [...frame.rgb, 255] },
+      ].map(
+        (band) =>
+          new PathLayer<FrameTrain>({
+            id: band.id,
+            data: flatTrains,
+            getPath: (frame) => polylineSlice(frame.trip!, frame.head - frame.lengthM, frame.head),
+            getColor: (frame) => {
+              const color = band.color(frame);
+              return [color[0], color[1], color[2], Math.round(255 * frame.carsOpacity)];
+            },
+            getWidth: band.width,
+            widthUnits: 'pixels',
+            rounded: true,
+            parameters: { depthCompare: 'always' },
+            pickable: true,
+            onClick: (info: PickingInfo) => {
+              this.pick((info.object as FrameTrain | undefined)?.id ?? null);
+              return true;
+            },
+            onHover: (info: PickingInfo) => {
+              this.options.onTrainHover?.((info.object as FrameTrain | undefined)?.id ?? null);
+            },
+          }),
+      ),
+      new TextLayer<FrameTrain>({
+        id: 'train-flat-labels',
+        // Only where the label fits inside the band.
+        data: flatTrains.filter((frame) => frame.lengthPx > frame.label.length * 7 + 18),
+        getPosition: (frame) => [frame.middle.lon, frame.middle.lat, 0],
+        getText: (frame) => frame.label,
+        getAngle: (frame) => uprightAngle(frame.middle.bearing, this.map.getBearing()),
+        getSize: 10,
+        sizeUnits: 'pixels',
+        getColor: (frame) => [frame.textColor[0], frame.textColor[1], frame.textColor[2], Math.round(255 * frame.carsOpacity)],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'center',
+        billboard: false,
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontWeight: 700,
         parameters: { depthCompare: 'always' },
       }),
       // X-ray pass: a faint copy that ignores depth, so cars behind buildings still show.
