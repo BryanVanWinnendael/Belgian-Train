@@ -794,10 +794,10 @@ body:not(.dark) .icon-sun {
   position: absolute;
   top: 16px;
   bottom: -2px;
-  left: 5px;
-  width: 2px;
+  left: 4.5px;
+  width: 3px;
   border-radius: 2px;
-  background: var(--line);
+  background: var(--train, var(--line));
   content: '';
 }
 
@@ -815,7 +815,7 @@ body:not(.dark) .icon-sun {
   left: 0;
   width: 12px;
   height: 12px;
-  border: 2px solid var(--muted);
+  border: 2px solid var(--train, var(--muted));
   border-radius: 50%;
   background: var(--panel);
 }
@@ -966,18 +966,13 @@ body:not(.dark) .icon-sun {
   opacity: 0.55;
 }
 
-.stop.is-past .stop-dot {
-  background: var(--muted);
-}
-
+.stop.is-past .stop-dot,
 .stop.is-current .stop-dot {
-  border-color: var(--accent);
-  background: var(--accent);
+  background: var(--train, var(--accent));
 }
 
 .stop.is-next .stop-dot {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(47, 111, 208, 0.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--train, var(--accent)) 22%, transparent);
 }
 
 .stop.is-current .stop-name,

@@ -134,13 +134,13 @@ app.innerHTML = `
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
+    <ol id="detail-stops" class="stops"></ol>
+    <button id="detail-more" class="detail-more" type="button" hidden></button>
     <details id="detail-disturbances-wrap" class="detail-disturbances" hidden>
       <summary class="detail-disturbances-summary">⚠ May affect this train <span id="detail-disturbance-count"></span></summary>
       <div id="detail-disturbances" class="disturbance-list"></div>
       <p class="disturbance-meta">Matched by station names on the route; iRail does not link disturbances to trains.</p>
     </details>
-    <ol id="detail-stops" class="stops"></ol>
-    <button id="detail-more" class="detail-more" type="button" hidden></button>
     <p id="detail-note" class="detail-note"></p>
     <p id="detail-source" class="detail-source"></p>
   </aside>
@@ -603,6 +603,7 @@ function renderDetailBase(train: TrainView): void {
 
   detailBadge.textContent = badge;
   detailBadge.style.background = lineHex(train.category, train.label);
+  detailStops.style.setProperty('--train', lineHex(train.category, train.label));
   detailNumber.textContent = number;
   detailHeadsign.textContent = destination;
   detail.classList.toggle('is-delayed', train.delaySec >= 60);
@@ -733,9 +734,6 @@ function renderDetailFooter(train: TrainDetail): void {
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
   const notes: string[] = [];
-  if (composition?.source === 'estimated') {
-    notes.push('The composition is a placeholder estimate until iRail returns the real units.');
-  }
   if (train.segment?.approximate) {
     notes.push('The route on the map is an approximate straight line between these stations.');
   }
