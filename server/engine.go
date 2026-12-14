@@ -438,6 +438,10 @@ func (e *Engine) detail(tripID string, nowMs float64, window bool) *TrainDetail 
 	if v == nil {
 		return nil
 	}
+	if e.comps != nil {
+		// Same as the live feed; without it the card flips to "loading composition…" on every refresh.
+		v.Composition = e.comps.summaryFor(v, nowMs)
+	}
 	stops := make([]StopDetail, len(t.Stops))
 	for i, s := range t.Stops {
 		name := s.StopID

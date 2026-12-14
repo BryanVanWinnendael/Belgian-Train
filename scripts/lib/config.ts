@@ -52,8 +52,6 @@ export interface Config {
   iRailMaxRps: number;
   iRailUserAgent: string;
   iRailBaseUrl: string;
-  compositionTtlBeforeMin: number;
-  compositionTtlRunningMin: number;
   compositionNegativeTtlMin: number;
 }
 
@@ -130,8 +128,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     iRailMaxRps: Math.min(IRAIL_MAX_RPS, Math.max(0.1, num(env.IRAIL_MAX_RPS, 2))),
     iRailUserAgent: env.IRAIL_USER_AGENT ?? 'belgiantrain/0.1 (https://example.invalid; contact@example.invalid)',
     iRailBaseUrl: env.IRAIL_BASE_URL ?? 'https://api.irail.be',
-    compositionTtlBeforeMin: num(env.COMPOSITION_TTL_BEFORE_MIN, 30),
-    compositionTtlRunningMin: num(env.COMPOSITION_TTL_RUNNING_MIN, 120),
     compositionNegativeTtlMin: num(env.COMPOSITION_NEGATIVE_TTL_MIN, 20),
   };
 }

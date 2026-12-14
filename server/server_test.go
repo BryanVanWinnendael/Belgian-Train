@@ -68,6 +68,33 @@ func TestServiceDateBaseAcrossDST(t *testing.T) {
 	}
 }
 
+func TestCompositionKeptForServiceDay(t *testing.T) {
+	// Rows from the old short-TTL cache: today's must come back valid, yesterday's must be dropped.
+	now := float64(time.Date(2026, 12, 14, 23, 30, 0, 0, brussels).UnixMilli())
+	summary := &CompositionSummary{Source: "Atlas", Kinds: []string{"loco"}}
+	file := filepath.Join(t.TempDir(), "cache.json")
+	rows := []*compCacheEntry{
+		{Key: "IC1|2026-12-14", ExpiresAt: now - 3_600_000, Summary: summary},
+		{Key: "IC1|2026-12-12", ExpiresAt: now - 3_600_000, Summary: summary},
+	}
+	data, _ := json.Marshal(rows)
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &CompositionService{cacheFile: file, clock: func() float64 { return now }, cache: map[string]*compCacheEntry{}}
+	c.restore()
+	if e := c.cache["IC1|2026-12-14"]; e == nil || e.ExpiresAt <= now {
+		t.Fatalf("today's composition expired: %+v", e)
+	}
+	if c.cache["IC1|2026-12-12"] != nil {
+		t.Fatal("a past service day was kept")
+	}
+	// Valid until 06:00 the next morning, so trains running past midnight keep it.
+	if end := serviceDayEndMs("2026-12-14"); end != float64(time.Date(2026, 12, 15, 6, 0, 0, 0, brussels).UnixMilli()) {
+		t.Fatalf("service day end %v", end)
+	}
+}
+
 func TestIrailTrainIDAndUnitKinds(t *testing.T) {
 	for in, want := range map[string]string{"IC 3033": "IC3033", "BE.NMBS.S12345": "S12345", "IC-3033": "", "": ""} {
 		if got := irailTrainID(in); got != want {
@@ -408,6 +435,10 @@ func TestFixtureServer(t *testing.T) {
 	var detail map[string]any
 	if getJSON("/api/trains/"+tripID+"?window=1", &detail) != 200 || detail["stops"] == nil || detail["stopOffset"] == nil {
 		t.Fatalf("detail: %v", detail)
+	}
+	// The card refreshes from this every 5 s; a missing composition made it flash "loading composition…".
+	if detail["composition"] == nil {
+		t.Fatal("detail without composition")
 	}
 	// The fixture serves an occupancy forecast for every stop.
 	if stops, _ := detail["stops"].([]any); len(stops) == 0 || stops[0].(map[string]any)["occupancy"] == nil {
