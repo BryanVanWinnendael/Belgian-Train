@@ -130,7 +130,7 @@ app.innerHTML = `
       </div>
     </div>
     <div id="detail-dest" class="detail-dest">
-      <span class="detail-arrow" aria-hidden="true">→</span>
+      <svg class="detail-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5.5l6.5 6.5-6.5 6.5"/></svg>
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>

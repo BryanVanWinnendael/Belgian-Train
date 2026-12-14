@@ -718,17 +718,23 @@ body:not(.dark) .icon-sun {
 
 .detail-dest {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 6px;
   min-width: 0;
   padding: 0 14px 10px;
 }
 
+/* Centred on the headsign's first line (20px × 1.2), so a wrapped name keeps it at the top. */
 .detail-arrow {
   flex: none;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .detail-headsign {
