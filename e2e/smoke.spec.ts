@@ -79,6 +79,23 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await expect(page.locator('#detail-number')).toHaveText(label.split(/\s+/).slice(1).join(' '));
   await expect.poll(() => mapZoom(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(14.9);
 
+  // Cab view: the dashboard shows this train, Esc returns to the map with the card still open.
+  await page.locator('#cab-button').click();
+  await expect(page.locator('.cab')).toBeVisible();
+  await expect(page.locator('.cab [data-el="number"]')).toHaveText(label.split(/\s+/).slice(1).join(' '));
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.cab')).toBeHidden();
+  await expect(page.locator('#detail')).toBeVisible();
+
+  // Ride along: the panel shows this train and, once its track loads, the ride progress.
+  await page.locator('#ride-button').click();
+  await expect(page.locator('.ride-panel')).toBeVisible();
+  await expect(page.locator('.ride [data-el="number"]')).toHaveText(label.split(/\s+/).slice(1).join(' '));
+  await expect(page.locator('.ride [data-el="progress"]')).toContainText('km');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ride-panel')).toBeHidden();
+  await expect(page.locator('#detail')).toBeVisible();
+
   await page.locator('#follow').click();
   await expect(page.locator('#follow')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#close-detail').click();

@@ -1,5 +1,5 @@
 import { PathLayer, TextLayer } from '@deck.gl/layers';
-import type { Layer, PickingInfo } from '@deck.gl/core';
+import { MapView, type Layer, type PickingInfo } from '@deck.gl/core';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent } from 'maplibre-gl';
 import {
@@ -141,7 +141,33 @@ export class LiveTrains {
   readonly latest = new Map<string, { lon: number; lat: number; bearing: number }>();
   mode: FeedMode = 'live';
   selectedId: string | null = null;
+  /** Train seen from its own cab: its cars are not drawn and its track is always loaded. */
+  cabId: string | null = null;
+  /** Train in the ride-along view: its track is always loaded, its cars stay visible. */
+  rideId: string | null = null;
   filter: ((train: TrainView) => boolean) | null = null;
+
+  /**
+   * Driver's eye for the cab view: a point just behind the head, looking at the track
+   * `lookAheadM` further on (smooths the bends). Null until the train's track has loaded.
+   */
+  cabPose(id: string, lookAheadM = 120): { lon: number; lat: number; ground: number; bearing: number; head: number } | null {
+    const frame = this.frameData.get(id);
+    if (!frame?.trip) return null;
+    const eye = pointAtDistance(frame.trip, Math.max(0, frame.head - 3)).point;
+    const ahead = pointAtDistance(frame.trip, Math.min(frame.trip.lengthM, frame.head + lookAheadM)).point;
+    const toRad = Math.PI / 180;
+    const dLon = (ahead.lon - eye.lon) * Math.cos(eye.lat * toRad);
+    const dLat = ahead.lat - eye.lat;
+    const bearing = dLon === 0 && dLat === 0 ? frame.bearing : Math.atan2(dLon, dLat) / toRad;
+    return { lon: eye.lon, lat: eye.lat, ground: frame.position[2] - 8, bearing, head: frame.head };
+  }
+
+  /** The middle of the train and its track, for the ride-along camera. Null until the track has loaded. */
+  ridePose(id: string): { lon: number; lat: number; bearing: number; head: number; trip: TripGeometry } | null {
+    const frame = this.frameData.get(id);
+    return frame?.trip ? { ...frame.middle, head: frame.head, trip: frame.trip } : null;
+  }
 
   private readonly trains = new Map<string, TrainView>();
   private readonly trips = new Map<string, TripGeometry>();
@@ -161,6 +187,7 @@ export class LiveTrains {
   private pickedTrainThisPointer = false;
   private dotsPushedAt = 0;
   private dotsSelectedId: string | null = null;
+  private fovy = 0;
 
   constructor(
     private readonly map: MapLibreMap,
@@ -429,7 +456,8 @@ export class LiveTrains {
     let lon = train.lon;
     let lat = train.lat;
     let bearing = train.bearing ?? 0;
-    const needsTrip = lod.carsOpacity > 0.02 || (train.id === this.selectedId && this.trailsVisible);
+    const needsTrip =
+      lod.carsOpacity > 0.02 || train.id === this.cabId || train.id === this.rideId || (train.id === this.selectedId && this.trailsVisible);
     if (needsTrip || lon === undefined || lat === undefined) {
       void this.ensureTrip(train.tripId);
       trip = this.trips.get(train.tripId) ?? null;
@@ -550,7 +578,8 @@ export class LiveTrains {
     const flat = this.map.getPitch() < FLAT_PITCH;
     const flatTrains: FrameTrain[] = [];
     for (const frame of frames) {
-      if (frame.carsOpacity <= 0.02 || !frame.trip) continue;
+      // The cab view sits inside this train: drawing its own cars would block the windscreen.
+      if (frame.carsOpacity <= 0.02 || !frame.trip || frame.id === this.cabId) continue;
       if (carTrains >= this.options.maxCarTrains) break;
       carTrains += 1;
       if (flat) {
@@ -755,6 +784,15 @@ export class LiveTrains {
       }),
     ];
 
-    this.overlay.setProps({ layers });
+    // deck's MapLibre bridge doesn't pass the FOV on, so with the cab's wider FOV the
+    // cars were drawn with deck's default (~37°) and floated off the track up close.
+    const fovy = this.map.getVerticalFieldOfView();
+    if (fovy !== this.fovy) {
+      this.fovy = fovy;
+      // The overlay's props type pins `views` to null, but it does take a 'maplibre' view.
+      this.overlay.setProps({ layers, views: new MapView({ id: 'maplibre', fovy }) as never });
+    } else {
+      this.overlay.setProps({ layers });
+    }
   };
 }

@@ -34,6 +34,8 @@ import { renderDisturbances } from './disturbances.js';
 import { perf } from './perf.js';
 import type { LiveTrains } from './trains.js';
 import type { StationLayer } from './stations.js';
+import type { CabInfo, CabView } from './cab.js';
+import type { RideView } from './ride.js';
 import { lightPalette } from './style/palette.light.js';
 import { darkPalette } from './style/palette.dark.js';
 
@@ -120,9 +122,11 @@ app.innerHTML = `
       <span id="detail-number" class="detail-number"></span>
       <span class="live-dot" aria-hidden="true"></span>
       <span id="detail-occupancy" class="occ-badge" hidden></span>
+      <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
       <div class="detail-actions">
-        <button id="follow" class="button" type="button">Follow</button>
-        <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
+        <button id="cab-button" class="button" type="button" title="Sit in the driver's cab"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M5 20 3.5 8.5Q3.3 5 7 4.5h10q3.7.5 3.5 4L19 20Z"/><path fill="currentColor" d="M6.2 7.5h11.6l-.5 5H6.7Z"/><circle cx="8" cy="16.5" r="1.2" fill="currentColor"/><circle cx="16" cy="16.5" r="1.2" fill="currentColor"/></svg>Cab view</button>
+        <button id="ride-button" class="button" type="button" title="Follow the train from outside, with ride progress and height"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="currentColor"/><path fill="currentColor" d="m17 10.5 4.5-3v9l-4.5-3Z"/></svg>Ride along</button>
+        <button id="follow" class="button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5 19.5 21 12 16.8 4.5 21Z"/></svg><span>Follow</span></button>
       </div>
     </div>
     <div id="detail-dest" class="detail-dest">
@@ -171,6 +175,8 @@ const detailMore = document.querySelector<HTMLButtonElement>('#detail-more')!;
 const detailNote = document.querySelector<HTMLParagraphElement>('#detail-note')!;
 const detailSource = document.querySelector<HTMLParagraphElement>('#detail-source')!;
 const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
+const cabButton = document.querySelector<HTMLButtonElement>('#cab-button')!;
+const rideButton = document.querySelector<HTMLButtonElement>('#ride-button')!;
 const closeDetailButton = document.querySelector<HTMLButtonElement>('#close-detail')!;
 const compass = document.querySelector<HTMLButtonElement>('#compass')!;
 const compassNeedle = document.querySelector<HTMLSpanElement>('#compass-needle')!;
@@ -250,6 +256,8 @@ let detailRequest = 0;
 let lastDetail: TrainDetail | null = null;
 let stopsExpanded = false;
 let followId: string | null = null;
+let cab: CabView | null = null;
+let ride: RideView | null = null;
 let knownCategories = '';
 let lastListHtml = '';
 let buildingsEnabled = true;
@@ -477,6 +485,8 @@ function selectTrain(id: string | null, fly = true): void {
   document.body.classList.toggle('detail-open', id !== null);
   updateMapPadding();
   if (!id) {
+    cab?.exit();
+    ride?.exit();
     detail.hidden = true;
     lastDetail = null;
     stopsExpanded = false;
@@ -541,6 +551,8 @@ function mapPadding(panelOpen: boolean): { bottom: number; right: number } {
 }
 
 function updateMapPadding(): void {
+  // The cab and ride cameras set their own padding; the side card is hidden then.
+  if (cab?.trainId || ride?.trainId) return;
   mapInstance?.setPadding(mapPadding(detailId !== null));
 }
 
@@ -736,13 +748,51 @@ function renderDetailFooter(train: TrainDetail): void {
 
 function setFollowing(id: string | null): void {
   followId = id;
-  followButton.textContent = id ? 'Following' : 'Follow';
+  followButton.querySelector('span')!.textContent = id ? 'Following' : 'Follow';
   followButton.setAttribute('aria-pressed', String(id !== null));
+}
+
+/** The cab display's data: the live train plus the next stop's time from the stop list. */
+function cabInfo(id: string): CabInfo | null {
+  const train = live?.get(id);
+  if (!train || train.cancelled) return null;
+  const detail = lastDetail?.id === id ? lastDetail : null;
+  const stop = detail?.stops.find((s) => s.stopId === train.nextStopId);
+  return {
+    ...lineParts(train),
+    color: lineHex(train.category, train.label),
+    destination: train.headsign || detail?.stops.at(-1)?.name || '',
+    nextStop: stationName(train.nextStopId),
+    nextTime: stop && detail ? epochToLocalTime(serviceSecondsToEpoch(detail.serviceDate, stop.predArrSec)) : '',
+    delaySec: train.delaySec,
+    atStation: train.state === 'AT_STATION',
+  };
+}
+
+async function enterCab(): Promise<void> {
+  const id = detailId;
+  if (!id || !live || !mapInstance) return;
+  const { CabView } = await import('./cab.js');
+  cab ??= new CabView(mapInstance, live, cabInfo, updateMapPadding);
+  setFollowing(null);
+  ride?.exit();
+  cab.enter(id);
+}
+
+async function enterRide(): Promise<void> {
+  const id = detailId;
+  if (!id || !live || !mapInstance) return;
+  const { RideView } = await import('./ride.js');
+  ride ??= new RideView(mapInstance, live, cabInfo, config?.terrainTilesUrl ?? '', updateMapPadding);
+  setFollowing(null);
+  cab?.exit();
+  ride.enter(id);
 }
 
 function followLoop(): void {
   requestAnimationFrame(followLoop);
-  if (!followId || !live || !mapInstance) return;
+  // setCenter cancels a running easeTo (2D/3D switch, zoom buttons); catch up once it's done.
+  if (!followId || !live || !mapInstance || mapInstance.isMoving()) return;
   const position = live.latest.get(followId);
   if (position) mapInstance.setCenter([position.lon, position.lat]);
 }
@@ -978,23 +1028,14 @@ async function boot(): Promise<void> {
   dimensionButton.addEventListener('click', () => setPitchMode(pitchMode() === '3d' ? '2d' : '3d'));
   darkButton.addEventListener('click', () => {
     if (!mapOptions) return;
-    const options = mapOptions;
-    const swap = (): Promise<void> => {
-      const next = !options.dark;
-      options.dark = next;
-      options.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
-      darkButton.setAttribute('aria-pressed', String(next));
-      document.body.classList.toggle('dark', next);
-      localStorage.setItem('belgiantrain.dark', String(next));
-      setDarkMode(map, options, next);
-      // Hold the crossfade until the new style has drawn, but never freeze the page long.
-      return new Promise((resolve) => {
-        map.once('idle', () => resolve());
-        window.setTimeout(resolve, 1500);
-      });
-    };
-    if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
-    else void swap();
+    // The UI flips on this click and the map recolours on its next frame; nothing waits on the map.
+    const next = !mapOptions.dark;
+    mapOptions.dark = next;
+    mapOptions.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
+    darkButton.setAttribute('aria-pressed', String(next));
+    document.body.classList.toggle('dark', next);
+    localStorage.setItem('belgiantrain.dark', String(next));
+    void setDarkMode(map, mapOptions, next);
   });
   layersButton.addEventListener('click', () => {
     const open = layersMenu.hidden;
@@ -1072,6 +1113,8 @@ async function boot(): Promise<void> {
   });
   followButton.addEventListener('click', () => setFollowing(followId ? null : detailId));
   closeDetailButton.addEventListener('click', () => selectTrain(null));
+  cabButton.addEventListener('click', () => void enterCab());
+  rideButton.addEventListener('click', () => void enterRide());
   detailMore.addEventListener('click', () => {
     if (!lastDetail) return;
     if (stopsExpanded) {
