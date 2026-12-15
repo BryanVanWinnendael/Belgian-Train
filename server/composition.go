@@ -21,6 +21,49 @@ type CompositionSummary struct {
 	TotalLengthM float64   `json:"totalLengthM"`
 	Materials    []string  `json:"materials,omitempty"`
 	Segments     int       `json:"segments,omitempty"`
+	// FirstClass lists the units with first-class seats, for the yellow band on the 3D cars.
+	FirstClass []int `json:"firstClass,omitempty"`
+	// Cars is only sent with train detail; the live feed drops it (see withoutCars).
+	Cars []Car `json:"cars,omitempty"`
+	lite *CompositionSummary // the same summary without Cars, built once by withLite
+}
+
+// Car is one unit's seats and facilities as iRail reports them.
+type Car struct {
+	Material   string `json:"material,omitempty"` // e.g. M7BDXH
+	First      int    `json:"first"`              // first-class seats
+	Second     int    `json:"second"`             // second-class seats
+	Toilet     bool   `json:"toilet,omitempty"`
+	Airco      bool   `json:"airco,omitempty"`
+	Bike       bool   `json:"bike,omitempty"`
+	Wheelchair bool   `json:"wheelchair,omitempty"`
+	Outlets    bool   `json:"outlets,omitempty"`
+}
+
+// withLite fills FirstClass and prepares the copy without Cars once, before the summary is
+// shared. The live feed's dictionary keys compositions by pointer, so a fresh copy per tick
+// would grow it forever.
+func (s *CompositionSummary) withLite() *CompositionSummary {
+	if s != nil && s.Cars != nil {
+		s.FirstClass = nil
+		for i, car := range s.Cars {
+			if car.First > 0 {
+				s.FirstClass = append(s.FirstClass, i)
+			}
+		}
+		lite := *s
+		lite.Cars, lite.lite = nil, nil
+		s.lite = &lite
+	}
+	return s
+}
+
+// withoutCars keeps the live feed small: facilities only matter once a train is opened.
+func (s *CompositionSummary) withoutCars() *CompositionSummary {
+	if s == nil || s.lite == nil {
+		return s
+	}
+	return s.lite
 }
 
 func endCabKinds(count int) []string {
@@ -41,6 +84,7 @@ func endCabKinds(count int) []string {
 type compositionUnit struct {
 	lengthM             float64
 	parentType, subType string
+	car                 Car
 }
 
 type parsedComposition struct {
@@ -179,10 +223,18 @@ func parseComposition(payload any, defaultUnitLengthM float64) *parsedCompositio
 	for _, u := range list(record(comp["units"])["unit"]) {
 		material := record(u["materialType"])
 		parent := compText(material["parent_type"])
+		flag := func(key string) bool { return compText(u[key]) == "1" }
 		units = append(units, compositionUnit{
 			lengthM:    unitLength(num(u["lengthInMeter"], math.NaN()), parent, defaultUnitLengthM),
 			parentType: parent,
 			subType:    compText(material["sub_type"]),
+			car: Car{
+				Material: compText(u["materialSubTypeName"]),
+				First:    int(num(u["seatsFirstClass"], 0) + num(u["seatsCoupeFirstClass"], 0)),
+				Second:   int(num(u["seatsSecondClass"], 0) + num(u["seatsCoupeSecondClass"], 0)),
+				Toilet:   flag("hasToilets"), Airco: flag("hasAirco"), Bike: flag("hasBikeSection"),
+				Wheelchair: flag("hasPrmSection"), Outlets: flag("hasFirstClassOutlets") || flag("hasSecondClassOutlets"),
+			},
 		})
 	}
 	if len(units) == 0 {
@@ -208,10 +260,12 @@ func irailTrainID(label string) string {
 
 func toSummary(p *parsedComposition) *CompositionSummary {
 	units := make([]float64, len(p.units))
+	cars := make([]Car, len(p.units))
 	materials := []string{}
 	seen := map[string]bool{}
 	for i, u := range p.units {
 		units[i] = u.lengthM
+		cars[i] = u.car
 		if u.parentType != "" && !seen[u.parentType] {
 			seen[u.parentType] = true
 			materials = append(materials, u.parentType)
@@ -221,8 +275,9 @@ func toSummary(p *parsedComposition) *CompositionSummary {
 	if source == "" {
 		source = "irail"
 	}
-	return &CompositionSummary{Units: units, Kinds: unitKinds(p.units), Source: source, CarCount: len(units),
-		TotalLengthM: jsRound(p.totalLengthM*10) / 10, Materials: materials, Segments: p.segments}
+	s := &CompositionSummary{Units: units, Kinds: unitKinds(p.units), Source: source, CarCount: len(units),
+		TotalLengthM: jsRound(p.totalLengthM*10) / 10, Materials: materials, Segments: p.segments, Cars: cars}
+	return s.withLite()
 }
 
 type compCacheEntry struct {
@@ -509,8 +564,8 @@ func (c *CompositionService) restore() {
 	}
 	now := c.clock()
 	for _, row := range rows {
-		// Entries cached before unit kinds existed may carry 0 m lengths; refetch those.
-		if row == nil || row.Key == "" || (row.Summary != nil && row.Summary.Kinds == nil) {
+		// Entries cached before unit kinds (0 m lengths) or carriage facilities existed: refetch those.
+		if row == nil || row.Key == "" || (row.Summary != nil && (row.Summary.Kinds == nil || row.Summary.Cars == nil)) {
 			continue
 		}
 		if !row.Negative {
@@ -521,6 +576,7 @@ func (c *CompositionService) restore() {
 		if row.ExpiresAt <= now {
 			continue // past service days: drop so the file doesn't grow forever
 		}
+		row.Summary.withLite()
 		c.set(row)
 	}
 }

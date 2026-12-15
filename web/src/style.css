@@ -758,6 +758,278 @@ body:not(.dark) .icon-sun {
   line-height: 1.45;
 }
 
+/* "Train details" row: takes over the meta block's divider when it is shown. */
+.detail-meta:has(+ .detail-cars-row:not([hidden])) {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.detail-cars-row {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-cars {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.detail-cars:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.detail-cars svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.detail-cars-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.detail-cars-text > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.detail-cars-chevron {
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+/* Train details dialog: the carriages side by side, like the train on the platform. */
+.cars-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.cars-dialog[open] {
+  animation: pop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.cars-dialog::backdrop {
+  background: rgba(10, 12, 14, 0.45);
+}
+
+.cars-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 4px;
+}
+
+.cars-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.cars-totals {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cars-train {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 16px 14px;
+  overflow-x: auto;
+  list-style: none;
+  scroll-padding-inline: 16px;
+  scroll-snap-type: x proximity;
+}
+
+.car {
+  display: flex;
+  flex: 0 0 128px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 11.5px;
+  scroll-snap-align: start;
+}
+
+.car-body {
+  position: relative;
+  display: block;
+  height: 26px;
+  border-radius: 5px;
+  background: var(--train, color-mix(in srgb, var(--text) 16%, transparent));
+}
+
+/* Cab ends get a sloped nose; the windows move clear of it. */
+.car-body.nose-left {
+  border-top-left-radius: 26px 24px;
+}
+
+.car-body.nose-right {
+  border-top-right-radius: 26px 24px;
+}
+
+.nose-left .car-windows {
+  left: 22px;
+}
+
+.nose-right .car-windows {
+  right: 22px;
+}
+
+.car-windows {
+  position: absolute;
+  inset: 8px 9px 9px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.85) 0 11px, transparent 11px 15px);
+}
+
+.is-loco .car-body {
+  background: color-mix(in srgb, var(--train, var(--text)) 70%, #000);
+}
+
+.is-loco .car-windows {
+  right: auto;
+  width: 14px;
+}
+
+/* First class: the yellow band NMBS paints above the windows. */
+.has-first .car-body::after {
+  position: absolute;
+  top: 3px;
+  right: 8px;
+  left: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: #f2c200;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75); /* stays visible on orange and yellow trains */
+  content: '';
+}
+
+.car-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.car-name span {
+  display: block;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.car-class {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.car-class b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.car-class.first b {
+  background: #f2c200;
+  color: #2b2f33;
+}
+
+.car-seats-none {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.car-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 24px;
+  margin-top: auto;
+}
+
+.car-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cars-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  list-style: none;
+}
+
+.cars-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cars-legend .car-icon {
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+}
+
 .detail-meta .delay {
   font-size: 12px;
   font-weight: 700;

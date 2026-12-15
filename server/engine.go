@@ -219,7 +219,7 @@ func (e *Engine) snapshot(nowMs float64) []*TrainView {
 			}
 			if v := e.viewFor(t, nowMs); v != nil {
 				if e.comps != nil {
-					v.Composition = e.comps.summaryFor(v, nowMs)
+					v.Composition = e.comps.summaryFor(v, nowMs).withoutCars()
 				}
 				views = append(views, v)
 			}

@@ -19,7 +19,7 @@ import {
 } from '@belgiantrain/shared';
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
-import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
+import { FIRST_CLASS_BANDS, IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
 import { FLAT_PITCH, type TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
@@ -62,6 +62,8 @@ interface CarDatum {
   orientation: [number, number, number];
   scale: [number, number, number];
   color: Rgba;
+  /** Has first-class seats: gets the yellow band. */
+  first: boolean;
   opacity: number;
   label: string;
   middle: Position;
@@ -603,6 +605,7 @@ export class LiveTrains {
           // The meshes span -1..1, so each axis scale is half the real dimension.
           scale: [placement.lengthM / 2, carWidthM / 2, this.options.carHeightM / 2],
           color: carColor,
+          first: composition?.firstClass?.includes(index) ?? false,
           opacity: frame.carsOpacity,
           label: frame.label,
           middle: [frame.middle.lon, frame.middle.lat, this.options.carHeightM + 14],
@@ -725,6 +728,20 @@ export class LiveTrains {
             onHover: (info: PickingInfo) => {
               this.options.onTrainHover?.((info.object as CarDatum | undefined)?.trainId ?? null);
             },
+          }),
+      ),
+      // First class: the yellow band above the windows, as on the real coaches. Not pickable, so
+      // clicks land on the car underneath.
+      ...(Object.keys(FIRST_CLASS_BANDS) as Array<keyof typeof FIRST_CLASS_BANDS>).map(
+        (mesh) =>
+          new IndexedMeshLayer<CarDatum>({
+            id: `train-first-class-${mesh}`,
+            data: carData.filter((datum) => datum.first && datum.mesh === mesh),
+            mesh: FIRST_CLASS_BANDS[mesh],
+            getPosition: (datum) => datum.position,
+            getOrientation: (datum) => datum.orientation,
+            getScale: (datum) => datum.scale,
+            getColor: (datum) => [242, 194, 0, datum.color[3]],
           }),
       ),
       new TextLayer<FrameTrain>({

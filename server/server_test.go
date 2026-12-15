@@ -71,7 +71,7 @@ func TestServiceDateBaseAcrossDST(t *testing.T) {
 func TestCompositionKeptForServiceDay(t *testing.T) {
 	// Rows from the old short-TTL cache: today's must come back valid, yesterday's must be dropped.
 	now := float64(time.Date(2026, 12, 14, 23, 30, 0, 0, brussels).UnixMilli())
-	summary := &CompositionSummary{Source: "Atlas", Kinds: []string{"loco"}}
+	summary := &CompositionSummary{Source: "Atlas", Kinds: []string{"loco"}, Cars: []Car{{}}}
 	file := filepath.Join(t.TempDir(), "cache.json")
 	rows := []*compCacheEntry{
 		{Key: "IC1|2026-12-14", ExpiresAt: now - 3_600_000, Summary: summary},
@@ -110,6 +110,34 @@ func TestIrailTrainIDAndUnitKinds(t *testing.T) {
 	hauled := []compositionUnit{{parentType: "HLE18"}, {parentType: "M6", subType: "B"}, {parentType: "M6", subType: "BXCT"}}
 	if got := unitKinds(hauled); !reflect.DeepEqual(got, []string{"loco", "coach", "cabRear"}) {
 		t.Errorf("hauled unitKinds = %v", got)
+	}
+}
+
+// Seats and facilities per car, from iRail's all-string unit fields; the live feed drops them.
+func TestCompositionCars(t *testing.T) {
+	unit := func(sub, first, second, wc, bike string) map[string]any {
+		return map[string]any{"materialType": map[string]any{"parent_type": "M7", "sub_type": sub}, "materialSubTypeName": "M7" + sub,
+			"seatsFirstClass": first, "seatsSecondClass": second, "seatsCoupeSecondClass": "2", "hasToilets": wc, "hasAirco": "1",
+			"hasBikeSection": bike, "hasPrmSection": bike, "hasSecondClassOutlets": "1", "lengthInMeter": "27"}
+	}
+	payload := map[string]any{"composition": map[string]any{"segments": map[string]any{"segment": map[string]any{
+		"composition": map[string]any{"source": "IDA", "units": map[string]any{"unit": []any{unit("BDXH", "0", "100", "0", "1"), unit("ABUH", "58", "74", "1", "0")}}},
+	}}}}
+	s := toSummary(parseComposition(payload, 26))
+	want := []Car{
+		{Material: "M7BDXH", Second: 102, Airco: true, Bike: true, Wheelchair: true, Outlets: true},
+		{Material: "M7ABUH", First: 58, Second: 76, Toilet: true, Airco: true, Outlets: true},
+	}
+	if !reflect.DeepEqual(s.Cars, want) {
+		t.Errorf("cars = %+v", s.Cars)
+	}
+	lite := s.withoutCars()
+	if lite.Cars != nil || lite.CarCount != 2 || s.Cars == nil || !reflect.DeepEqual(lite.FirstClass, []int{1}) {
+		t.Errorf("withoutCars = %+v, original cars %v", lite, s.Cars)
+	}
+	// One shared copy: the WebSocket dictionary keys compositions by pointer.
+	if s.withoutCars() != lite {
+		t.Error("withoutCars made a new copy")
 	}
 }
 

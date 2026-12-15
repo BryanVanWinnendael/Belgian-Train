@@ -31,6 +31,7 @@ import {
 } from './map.js';
 import { lineHex } from './colors.js';
 import { renderDisturbances } from './disturbances.js';
+import { carsSummary, renderCars } from './cars.js';
 import { perf } from './perf.js';
 import type { LiveTrains } from './trains.js';
 import type { StationLayer } from './stations.js';
@@ -134,6 +135,13 @@ app.innerHTML = `
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
+    <div id="detail-cars-row" class="detail-cars-row" hidden>
+      <button id="detail-cars" class="detail-cars" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="9" rx="2.5"/><path d="M5 10h3M10.5 10h3M16 10h3M6 19.5h12"/></svg>
+        <span class="detail-cars-text"><strong>Train details</strong><span id="detail-cars-summary"></span></span>
+        <span class="detail-cars-chevron" aria-hidden="true">›</span>
+      </button>
+    </div>
     <ol id="detail-stops" class="stops"></ol>
     <button id="detail-more" class="detail-more" type="button" hidden></button>
     <details id="detail-disturbances-wrap" class="detail-disturbances" hidden>
@@ -145,6 +153,14 @@ app.innerHTML = `
     <p id="detail-source" class="detail-source"></p>
   </aside>
   <aside id="station-board" class="detail station-board" hidden aria-live="polite"></aside>
+  <dialog id="cars-dialog" class="cars-dialog" aria-labelledby="cars-title">
+    <div class="cars-head">
+      <span id="cars-badge" class="line-badge"></span>
+      <h2 id="cars-title" class="cars-title"></h2>
+      <button id="cars-close" class="button icon" type="button" aria-label="Close train details">×</button>
+    </div>
+    <div id="cars-body"></div>
+  </dialog>
 
   <footer class="footer">
     <span class="footer-status"><span id="mode">connecting…</span> · <span id="freshness">…</span></span>
@@ -174,6 +190,9 @@ const detailOccupancy = document.querySelector<HTMLSpanElement>('#detail-occupan
 const detailMore = document.querySelector<HTMLButtonElement>('#detail-more')!;
 const detailNote = document.querySelector<HTMLParagraphElement>('#detail-note')!;
 const detailSource = document.querySelector<HTMLParagraphElement>('#detail-source')!;
+const detailCarsRow = document.querySelector<HTMLDivElement>('#detail-cars-row')!;
+const detailCarsSummary = document.querySelector<HTMLSpanElement>('#detail-cars-summary')!;
+const carsDialog = document.querySelector<HTMLDialogElement>('#cars-dialog')!;
 const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
 const cabButton = document.querySelector<HTMLButtonElement>('#cab-button')!;
 const rideButton = document.querySelector<HTMLButtonElement>('#ride-button')!;
@@ -484,6 +503,7 @@ function selectTrain(id: string | null, fly = true): void {
   if (live) live.selectedId = id;
   document.body.classList.toggle('detail-open', id !== null);
   updateMapPadding();
+  if (carsDialog.open && lastDetail?.id !== id) carsDialog.close();
   if (!id) {
     cab?.exit();
     ride?.exit();
@@ -511,6 +531,7 @@ function selectTrain(id: string | null, fly = true): void {
     // Collapsed by default so the stop times stay in view.
     detailDisturbancesWrap.open = false;
     detailSource.textContent = '';
+    detailCarsRow.hidden = true;
     detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
     detailMore.hidden = true;
   }
@@ -733,6 +754,9 @@ function renderDetailFooter(train: TrainDetail): void {
   detailDisturbanceCount.textContent = `(${matched.length})`;
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
+  // Only iRail's real composition has carriages; estimates have none.
+  detailCarsRow.hidden = !composition?.cars?.length;
+  if (composition?.cars?.length) detailCarsSummary.textContent = carsSummary(composition);
   const notes: string[] = [];
   if (train.segment?.approximate) {
     notes.push('The route on the map is an approximate straight line between these stations.');
@@ -1111,6 +1135,23 @@ async function boot(): Promise<void> {
   });
   followButton.addEventListener('click', () => setFollowing(followId ? null : detailId));
   closeDetailButton.addEventListener('click', () => selectTrain(null));
+  document.querySelector('#detail-cars')!.addEventListener('click', () => {
+    const composition = lastDetail?.composition;
+    if (!lastDetail || !composition?.cars?.length) return;
+    const { badge, number } = lineParts(lastDetail);
+    const badgeEl = document.querySelector<HTMLSpanElement>('#cars-badge')!;
+    badgeEl.textContent = badge;
+    badgeEl.style.background = lineHex(lastDetail.category, lastDetail.label);
+    carsDialog.style.setProperty('--train', lineHex(lastDetail.category, lastDetail.label));
+    document.querySelector('#cars-title')!.textContent = `${number} → ${detailHeadsign.textContent ?? ''}`;
+    document.querySelector('#cars-body')!.innerHTML = renderCars(composition);
+    carsDialog.showModal();
+  });
+  document.querySelector('#cars-close')!.addEventListener('click', () => carsDialog.close());
+  // A click on the backdrop lands on the dialog element itself.
+  carsDialog.addEventListener('click', (event) => {
+    if (event.target === carsDialog) carsDialog.close();
+  });
   cabButton.addEventListener('click', () => void enterCab());
   rideButton.addEventListener('click', () => void enterRide());
   detailMore.addEventListener('click', () => {
