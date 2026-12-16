@@ -323,12 +323,25 @@ body:not(.dark) .icon-sun {
 
 .chip[aria-pressed='true'] {
   background: var(--chip);
-  color: #fff;
+  color: var(--chip-text, #fff);
 }
 
 /* "All" is outlined in the text colour, so pressed it needs the panel colour for its label. */
-.chip[data-group=''][aria-pressed='true'] {
+.chip[data-group=''][aria-pressed='true'],
+.chip[data-all-lines][aria-pressed='true'] {
   color: var(--panel);
+}
+
+/* Lines of the picked type (S1, S2…): one row that scrolls sideways. */
+.line-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+.line-chips .chip {
+  flex: none;
 }
 
 /* Delayed has a light warn colour in dark mode, so pressed it takes dark text there. */

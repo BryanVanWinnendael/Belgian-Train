@@ -29,7 +29,7 @@ import {
   hideLibertyRails,
   type MapOptions,
 } from './map.js';
-import { lineHex } from './colors.js';
+import { lineHex, lineRgb, readableText } from './colors.js';
 import { renderDisturbances } from './disturbances.js';
 import { carsSummary, renderCars } from './cars.js';
 import { perf } from './perf.js';
@@ -75,6 +75,7 @@ app.innerHTML = `
       <ul id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Stations" hidden></ul>
     </div>
     <div id="category-filters" class="filter-chips" role="group" aria-label="Filter by train type"></div>
+    <div id="line-filters" class="filter-chips line-chips" role="group" aria-label="Filter by line" hidden></div>
   </div>
 
   <div id="control-stack" class="control-stack" role="toolbar" aria-label="Map controls">
@@ -174,6 +175,7 @@ const searchInput = document.querySelector<HTMLInputElement>('#search')!;
 const searchClear = document.querySelector<HTMLButtonElement>('#search-clear')!;
 const searchSuggestions = document.querySelector<HTMLUListElement>('#search-suggestions')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
+const lineFilters = document.querySelector<HTMLDivElement>('#line-filters')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const detailBadge = document.querySelector<HTMLSpanElement>('#detail-badge')!;
 const detailNumber = document.querySelector<HTMLSpanElement>('#detail-number')!;
@@ -264,6 +266,8 @@ let stations: Station[] = [];
 let searchText = '';
 /** Picked train-type chips; empty means "All". */
 const groupFilter = new Set<string>();
+/** Picked lines (S1, S32…); a type with none picked shows all its lines. */
+const lineFilter = new Set<string>();
 let suggestionIndex = 0;
 let delayedFilter = false;
 let detailId: string | null = null;
@@ -406,7 +410,12 @@ function delayClass(seconds: number): string {
 }
 
 function matches(train: TrainView): boolean {
-  if (groupFilter.size > 0 && !groupFilter.has(trainGroup(train.category))) return false;
+  const group = trainGroup(train.category);
+  if (groupFilter.size > 0 && !groupFilter.has(group)) return false;
+  // Picked lines only narrow their own type: S1 + IC still shows every IC train.
+  if (!lineFilter.has(train.category)) {
+    for (const line of lineFilter) if (trainGroup(line) === group) return false;
+  }
   return !delayedFilter || train.delaySec >= 60;
 }
 
@@ -434,20 +443,47 @@ function trainGroup(category: string): string {
 
 const DELAYED = 'Delayed';
 
+const chip = (attr: string, value: string, label: string, color: string, pressed: boolean): string =>
+  `<button class="chip" type="button" ${attr}="${value}" aria-pressed="${pressed}" style="--chip:${color}">${label}</button>`;
+
 /**
  * "All", a chip per group that has trains right now, and "Delayed". Delayed combines with the
- * types (delayed IC trains); "All" clears everything.
+ * types (delayed IC trains); "All" clears everything. A picked type with several lines (S1, S2…)
+ * gets a second row to narrow it to some of them.
  */
-function renderCategoryFilters(groups: Set<string>): void {
-  const chip = (group: string, label: string, color: string, pressed: boolean): string =>
-    `<button class="chip" type="button" data-group="${group}" aria-pressed="${pressed}" style="--chip:${color}">${label}</button>`;
+function renderCategoryFilters(categories: Set<string>): void {
+  const groups = new Set([...categories].map(trainGroup));
   categoryFilters.innerHTML =
-    chip('', 'All', 'var(--text)', groupFilter.size === 0 && !delayedFilter) +
+    chip('data-group', '', 'All', 'var(--text)', groupFilter.size === 0 && !delayedFilter) +
     TRAIN_GROUPS.filter(([group]) => groups.has(group))
-      .map(([group, color]) => chip(group, group, color, groupFilter.has(group)))
+      .map(([group, color]) => chip('data-group', group, group, color, groupFilter.has(group)))
       .join('') +
-    chip(DELAYED, DELAYED, 'var(--warn)', delayedFilter);
+    chip('data-group', DELAYED, DELAYED, 'var(--warn)', delayedFilter);
+
+  const sorted = [...categories].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  lineFilters.innerHTML = TRAIN_GROUPS.filter(([group]) => groupFilter.has(group))
+    .map(([group]) => {
+      const lines = sorted.filter((category) => trainGroup(category) === group);
+      if (lines.length < 2) return '';
+      const none = !lines.some((line) => lineFilter.has(line));
+      return (
+        chip('data-all-lines', group, `All ${group}`, 'var(--text)', none) +
+        lines
+          .map((line) => {
+            const dark = readableText(lineRgb({ category: line, label: line }))[0] < 128;
+            return chip('data-line', line, line, lineHex(line, line), lineFilter.has(line)).replace(
+              'style="',
+              `style="--chip-text:${dark ? '#181818' : '#fff'};`,
+            );
+          })
+          .join('')
+      );
+    })
+    .join('');
+  lineFilters.hidden = !lineFilters.innerHTML;
 }
+
+const liveCategories = (): Set<string> => new Set((live?.list() ?? []).map((train) => train.category));
 
 function renderSuggestions(): void {
   const focused = document.activeElement === searchInput;
@@ -1141,10 +1177,25 @@ async function boot(): Promise<void> {
     if (group === undefined) return;
     if (!group) {
       groupFilter.clear();
+      lineFilter.clear();
       delayedFilter = false;
     } else if (group === DELAYED) delayedFilter = !delayedFilter;
     else if (!groupFilter.delete(group)) groupFilter.add(group);
-    renderCategoryFilters(new Set((live?.list() ?? []).map((train) => trainGroup(train.category))));
+    else for (const line of lineFilter) if (trainGroup(line) === group) lineFilter.delete(line);
+    renderCategoryFilters(liveCategories());
+    applyFilter();
+  });
+  lineFilters.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    const { line, allLines } = button?.dataset ?? {};
+    if (line) {
+      if (!lineFilter.delete(line)) lineFilter.add(line);
+    } else if (allLines) {
+      for (const l of lineFilter) if (trainGroup(l) === allLines) lineFilter.delete(l);
+    } else return;
+    const scroll = lineFilters.scrollLeft; // re-rendering must not jump the row back to S1
+    renderCategoryFilters(liveCategories());
+    lineFilters.scrollLeft = scroll;
     applyFilter();
   });
   detailStops.addEventListener('click', (event) => {
@@ -1291,11 +1342,13 @@ function connect(liveTrains: LiveTrains): void {
     if (message.type === 'diff' && detailId && message.remove.includes(detailId)) {
       selectTrain(null);
     }
-    const groups = new Set(liveTrains.list().map((train) => trainGroup(train.category)));
-    const key = [...groups].sort().join(',');
+    const categories = new Set(liveTrains.list().map((train) => train.category));
+    const key = [...categories].sort().join(',');
     if (key !== knownCategories) {
       knownCategories = key;
-      renderCategoryFilters(groups);
+      const scroll = lineFilters.scrollLeft;
+      renderCategoryFilters(categories);
+      lineFilters.scrollLeft = scroll;
     }
   };
   socket.onclose = () => {

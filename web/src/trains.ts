@@ -677,6 +677,20 @@ export class LiveTrains {
             },
           }),
       ),
+      // Front marker: a lighter dash just inside the head, so the direction of travel shows.
+      new PathLayer<FrameTrain>({
+        id: 'train-flat-front',
+        data: flatTrains.filter((frame) => frame.lengthPx > 30),
+        getPath: (frame) => {
+          const metersPerPx = frame.lengthM / frame.lengthPx;
+          return polylineSlice(frame.trip!, frame.head - 16 * metersPerPx, frame.head - 5 * metersPerPx);
+        },
+        getColor: (frame) => [255, 255, 255, Math.round(150 * frame.carsOpacity)],
+        getWidth: 6,
+        widthUnits: 'pixels',
+        rounded: true,
+        parameters: { depthCompare: 'always' },
+      }),
       new TextLayer<FrameTrain>({
         id: 'train-flat-labels',
         // Only where the label fits inside the band.
