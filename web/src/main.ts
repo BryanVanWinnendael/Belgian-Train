@@ -422,6 +422,7 @@ function matches(train: TrainView): boolean {
 function applyFilter(): void {
   if (!live) return;
   live.filter = matches;
+  live.redraw();
 }
 
 /** Filter chips in display order, with the outline colour; iRail's ~40 categories fold into these. */

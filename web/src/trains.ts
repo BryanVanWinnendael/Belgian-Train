@@ -10,6 +10,8 @@ import {
   lodFor,
   metersPerPixel,
   pointAtDistance,
+  pointAtDistanceRaw,
+  segmentIndex,
   trainLengthPx,
   type CompositionSummary,
   type FeedMode,
@@ -124,15 +126,17 @@ const DOT_REFRESH_MS = 250;
 function polylineSlice(trip: TripGeometry, startM: number, endM: number): Array<[number, number]> {
   const from = Math.max(0, Math.min(startM, trip.lengthM));
   const to = Math.max(from, Math.min(endM, trip.lengthM));
-  const points: Array<[number, number]> = [];
-  points.push([pointAtDistance(trip, from).point.lon, pointAtDistance(trip, from).point.lat]);
-  for (let i = 0; i < trip.points.length; i += 1) {
+  const start = pointAtDistanceRaw(trip, from);
+  const points: Array<[number, number]> = [[start.lon, start.lat]];
+  // Only the vertices strictly between the two ends; found by binary search, not a full scan.
+  for (let i = segmentIndex(trip.cumulativeM, from); i < trip.points.length; i += 1) {
     const distance = trip.cumulativeM[i] ?? 0;
-    if (distance <= from || distance >= to) continue;
+    if (distance >= to) break;
+    if (distance <= from) continue;
     const point = trip.points[i]!;
     points.push([point.lon, point.lat]);
   }
-  const end = pointAtDistance(trip, to).point;
+  const end = pointAtDistanceRaw(trip, to);
   points.push([end.lon, end.lat]);
   return points;
 }
@@ -191,6 +195,9 @@ export class LiveTrains {
   private levels = { l0: 0, l1: 0, l2: 0 };
   private carCount = 0;
   private pickedTrainThisPointer = false;
+  /** View and selection the layers were last built for, and when; see frame(). */
+  private builtKey = '';
+  private builtAt = 0;
   private dotsPushedAt = 0;
   private dotsSelectedId: string | null = null;
   private fovy = 0;
@@ -246,6 +253,7 @@ export class LiveTrains {
 
   /** Re-run on every style load: the dark-mode switch replaces the style and drops added layers. */
   private addDotLayers = (): void => {
+    this.redraw();
     if (this.map.getSource(DOT_SOURCE)) return;
     this.map.addSource(DOT_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     // MapLibre strokes outside circle-radius, deck stroked inside, so radii are minus the stroke.
@@ -376,10 +384,17 @@ export class LiveTrains {
 
   setLabels(visible: boolean): void {
     this.labelsVisible = visible;
+    this.redraw();
   }
 
   setTrails(visible: boolean): void {
     this.trailsVisible = visible;
+    this.redraw();
+  }
+
+  /** Rebuild the layers on the next frame instead of waiting out the zoomed-out throttle. */
+  redraw(): void {
+    this.builtAt = 0;
   }
 
   flyTo(id: string, minZoom = 11): void {
@@ -556,7 +571,20 @@ export class LiveTrains {
     }
     this.lastFrameAt = stamp;
 
+    // Zoomed out a train moves well under a pixel per frame, so rebuilding every layer 60 times a
+    // second is wasted work. Rebuild once the fastest train (~45 m/s) could have moved half a
+    // pixel, at most every 250 ms; at once on zoom, tilt, rotation or selection changes. Panning
+    // needs no rebuild: the layers are in map coordinates and the view is padded below.
+    const viewKey = [this.map.getZoom(), this.map.getPitch(), this.map.getBearing(), this.selectedId, this.cabId, this.rideId].join('|');
+    const metersPerPx = metersPerPixel(this.map.getCenter().lat, this.map.getZoom());
+    const interval = this.cabId || this.rideId ? 0 : Math.min(250, ((0.5 * metersPerPx) / 45) * 1000);
+    if (viewKey === this.builtKey && stamp - this.builtAt < interval) return;
+    this.builtKey = viewKey;
+    this.builtAt = stamp;
+
     const bounds = this.map.getBounds();
+    const padLon = (bounds.getEast() - bounds.getWest()) / 4;
+    const padLat = (bounds.getNorth() - bounds.getSouth()) / 4;
     const frames: FrameTrain[] = [];
     const allFrames: FrameTrain[] = [];
     let carTrains = 0;
@@ -567,10 +595,10 @@ export class LiveTrains {
       allFrames.push(frame);
       const inside =
         frame.train.id === this.selectedId ||
-        (frame.position[0] >= bounds.getWest() &&
-          frame.position[0] <= bounds.getEast() &&
-          frame.position[1] >= bounds.getSouth() &&
-          frame.position[1] <= bounds.getNorth());
+        (frame.position[0] >= bounds.getWest() - padLon &&
+          frame.position[0] <= bounds.getEast() + padLon &&
+          frame.position[1] >= bounds.getSouth() - padLat &&
+          frame.position[1] <= bounds.getNorth() + padLat);
       if (!inside) continue;
       frames.push(frame);
     }
@@ -642,6 +670,10 @@ export class LiveTrains {
     const bandTrains = flatTrains.concat(
       frames.filter((frame) => frame.level === 'L1' && frame.trip && frame.id !== this.cabId),
     );
+    // Casing and band draw the same path: slice each track once per frame, not once per layer.
+    const bandPaths = new Map(
+      bandTrains.map((frame) => [frame.id, polylineSlice(frame.trip!, frame.head - frame.bandM, frame.head)]),
+    );
     const zoomedOut = (frame: FrameTrain): boolean => frame.level === 'L1';
     const bandAlpha = (frame: FrameTrain): number => (zoomedOut(frame) ? 1 : frame.carsOpacity);
 
@@ -678,7 +710,7 @@ export class LiveTrains {
           new PathLayer<FrameTrain>({
             id: band.id,
             data: bandTrains,
-            getPath: (frame) => polylineSlice(frame.trip!, frame.head - frame.bandM, frame.head),
+            getPath: (frame) => bandPaths.get(frame.id)!,
             getColor: (frame) => {
               const color = band.color(frame);
               return [color[0], color[1], color[2], Math.round(255 * bandAlpha(frame))];
@@ -785,7 +817,7 @@ export class LiveTrains {
         // With a band under it, the pill sits just above the band's middle instead of on the head.
         getPosition: (frame) => {
           if (!frame.trip) return [frame.position[0], frame.position[1], frame.position[2] + 18];
-          const { point } = pointAtDistance(frame.trip, Math.max(0, frame.head - frame.bandM / 2));
+          const point = pointAtDistanceRaw(frame.trip, Math.max(0, frame.head - frame.bandM / 2));
           return [point.lon, point.lat, frame.position[2] + 18];
         },
         getPixelOffset: (frame) => (frame.trip ? [0, -17] : [0, 0]),

@@ -32,13 +32,27 @@ export function makeGeometry(id: string, points: GeoPoint[], approximate: boolea
   return { id, points, cumulativeM, lengthM: cumulativeM[cumulativeM.length - 1] ?? 0, approximate };
 }
 
+/**
+ * First index >= 1 whose cumulative distance reaches `target` (capped at the last index).
+ * Binary search: trip tracks have thousands of points and this runs per train per frame.
+ */
+export function segmentIndex(cumulativeM: number[], target: number): number {
+  let low = 1;
+  let high = Math.max(1, cumulativeM.length - 1);
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (cumulativeM[mid]! < target) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 /** Point and tangent bearing at a distance along a polyline. */
 export function pointAtDistance(geometry: SegmentGeometry, metres: number): { point: GeoPoint; bearing: number } {
   const { points, cumulativeM, lengthM } = geometry;
   if (points.length === 0) return { point: { lon: 0, lat: 0 }, bearing: 0 };
   const target = Math.max(0, Math.min(metres, lengthM));
-  let index = 1;
-  while (index < cumulativeM.length - 1 && cumulativeM[index]! < target) index += 1;
+  const index = segmentIndex(cumulativeM, target);
   const start = points[index - 1]!;
   const end = points[index] ?? start;
   const span = cumulativeM[index]! - cumulativeM[index - 1]!;
@@ -51,11 +65,12 @@ export function pointAtDistance(geometry: SegmentGeometry, metres: number): { po
   return { point, bearing };
 }
 
-function pointAtDistanceRaw(geometry: SegmentGeometry, metres: number): GeoPoint {
+/** Point at a distance along a polyline, without the bearing. */
+export function pointAtDistanceRaw(geometry: SegmentGeometry, metres: number): GeoPoint {
   const { points, cumulativeM, lengthM } = geometry;
+  if (points.length === 0) return { lon: 0, lat: 0 };
   const target = Math.max(0, Math.min(metres, lengthM));
-  let index = 1;
-  while (index < cumulativeM.length - 1 && cumulativeM[index]! < target) index += 1;
+  const index = segmentIndex(cumulativeM, target);
   const start = points[index - 1]!;
   const end = points[index] ?? start;
   const span = cumulativeM[index]! - cumulativeM[index - 1]!;

@@ -200,7 +200,22 @@ func (a *App) tripGeometry(w http.ResponseWriter, r *http.Request) {
 	if notModified(w, r, fmt.Sprintf(`W/"%s-%d-%d"`, tripID, int64(jsRound(trip.LengthM)), len(trip.Points))) {
 		return
 	}
-	writeJSON(w, r, http.StatusOK, trip)
+	writeJSON(w, r, http.StatusOK, roundedTrip(trip))
+}
+
+// roundedTrip trims the float32-derived coordinates (printed with 17 digits) to 6 decimals,
+// about 10 cm, and distances to 0.1 m: the same track at ~40% of the bytes to send and parse.
+func roundedTrip(trip *TripGeometry) *TripGeometry {
+	out := *trip
+	out.Points = make([]GeoPoint, len(trip.Points))
+	for i, p := range trip.Points {
+		out.Points[i] = GeoPoint{Lon: math.Round(p.Lon*1e6) / 1e6, Lat: math.Round(p.Lat*1e6) / 1e6}
+	}
+	out.CumulativeM = make([]float64, len(trip.CumulativeM))
+	for i, m := range trip.CumulativeM {
+		out.CumulativeM[i] = math.Round(m*10) / 10
+	}
+	return &out
 }
 
 func (a *App) segmentGeometry(w http.ResponseWriter, r *http.Request) {
