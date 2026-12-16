@@ -67,18 +67,14 @@ app.innerHTML = `
   </div>
 
   <div id="filter-panel" class="filter-panel" hidden>
-    <label class="search">
-      <span class="sr-only">Search trains or stations</span>
-      <input id="search" type="search" placeholder="Train number or station…" autocomplete="off" />
-    </label>
-    <button id="category-all" class="filter-all" type="button">Deselect all</button>
-    <div id="category-filters" class="filter-list" role="group" aria-label="Filter by category"></div>
-    <label class="switch-row">
-      <span>Delayed only</span>
-      <input id="delayed-only" type="checkbox" role="switch" />
-    </label>
-    <ul id="train-list" class="train-list"></ul>
-    <p id="empty" class="empty" hidden>No trains match these filters.</p>
+    <div class="search">
+      <label class="sr-only" for="search">Search trains or stations</label>
+      <input id="search" type="text" placeholder="Station or train number" autocomplete="off" spellcheck="false"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-suggestions" />
+      <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" hidden>×</button>
+      <ul id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Stations" hidden></ul>
+    </div>
+    <div id="category-filters" class="filter-chips" role="group" aria-label="Filter by train type"></div>
   </div>
 
   <div id="control-stack" class="control-stack" role="toolbar" aria-label="Map controls">
@@ -175,11 +171,9 @@ const countText = document.querySelector<HTMLSpanElement>('#count')!;
 const countToggle = document.querySelector<HTMLButtonElement>('#count-toggle')!;
 const filterPanel = document.querySelector<HTMLDivElement>('#filter-panel')!;
 const searchInput = document.querySelector<HTMLInputElement>('#search')!;
-const categoryAll = document.querySelector<HTMLButtonElement>('#category-all')!;
+const searchClear = document.querySelector<HTMLButtonElement>('#search-clear')!;
+const searchSuggestions = document.querySelector<HTMLUListElement>('#search-suggestions')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
-const delayedOnly = document.querySelector<HTMLInputElement>('#delayed-only')!;
-const trainList = document.querySelector<HTMLUListElement>('#train-list')!;
-const emptyNote = document.querySelector<HTMLParagraphElement>('#empty')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const detailBadge = document.querySelector<HTMLSpanElement>('#detail-badge')!;
 const detailNumber = document.querySelector<HTMLSpanElement>('#detail-number')!;
@@ -268,7 +262,9 @@ let mapInstance: MapLibreMap | null = null;
 let socket: WebSocket | null = null;
 let stations: Station[] = [];
 let searchText = '';
-const categoryStates = new Map<string, boolean>();
+/** Picked train-type chips; empty means "All". */
+const groupFilter = new Set<string>();
+let suggestionIndex = 0;
 let delayedFilter = false;
 let detailId: string | null = null;
 let detailRequest = 0;
@@ -278,7 +274,6 @@ let followId: string | null = null;
 let cab: CabView | null = null;
 let ride: RideView | null = null;
 let knownCategories = '';
-let lastListHtml = '';
 let buildingsEnabled = true;
 let ormEnabled = false;
 let basemapLabels = false;
@@ -374,15 +369,29 @@ function goToStation(id: string, minZoom = 14): void {
   });
 }
 
-const MAX_STATION_RESULTS = 5;
+const MAX_RESULTS = 6; // per kind, so the dropdown shows both stations and trains
 
 function stationMatches(): Station[] {
   const query = searchText.trim().toLowerCase();
-  if (query.length < 2) return [];
+  if (!query) return [];
   return stations
     .filter((station) => station.name.toLowerCase().includes(query))
     .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)) || a.name.localeCompare(b.name))
-    .slice(0, MAX_STATION_RESULTS);
+    .slice(0, MAX_RESULTS);
+}
+
+/** Trains by number, spaces ignored: "2412", "ic2412" and "IC 2412" all find IC 2412. */
+function trainMatches(): TrainView[] {
+  const query = searchText.replace(/\s+/g, '').toLowerCase();
+  if (!query || !live) return [];
+  const key = (train: TrainView): string => train.label.replace(/\s+/g, '').toLowerCase();
+  const number = (train: TrainView): string => train.label.split(/\s+/).pop()!.toLowerCase();
+  return live
+    .list()
+    .filter((train) => key(train).includes(query))
+    .sort((a, b) => Number(!number(a).startsWith(query) && !key(a).startsWith(query)) - Number(!number(b).startsWith(query) && !key(b).startsWith(query)) ||
+      a.label.localeCompare(b.label, undefined, { numeric: true }))
+    .slice(0, MAX_RESULTS);
 }
 
 function delayText(seconds: number): string {
@@ -397,84 +406,82 @@ function delayClass(seconds: number): string {
 }
 
 function matches(train: TrainView): boolean {
-  // Only explicitly unchecked categories hide trains, so "deselect all" really shows none.
-  if (categoryStates.get(train.category) === false) return false;
-  if (delayedFilter && train.delaySec < 60) return false;
-  const query = searchText.trim().toLowerCase();
-  if (!query) return true;
-  const haystack = [train.id, train.label, train.headsign, stationName(train.atStopId), stationName(train.nextStopId)];
-  return haystack.some((value) => value.toLowerCase().includes(query));
+  if (groupFilter.size > 0 && !groupFilter.has(trainGroup(train.category))) return false;
+  return !delayedFilter || train.delaySec >= 60;
 }
 
 function applyFilter(): void {
   if (!live) return;
   live.filter = matches;
-  renderList();
 }
 
-function renderCategoryFilters(categories: string[]): void {
-  const counts = new Map<string, number>();
-  for (const train of live?.list() ?? []) counts.set(train.category, (counts.get(train.category) ?? 0) + 1);
-  categoryFilters.innerHTML = categories
-    .map((category) => {
-      const enabled = categoryStates.get(category) ?? true;
-      return `<label class="filter-row">
-        <span class="filter-dot" style="background:${categoryColor(category)}"></span>
-        <span class="filter-name">${category}</span>
-        <span class="filter-count">${counts.get(category) ?? 0}</span>
-        <input type="checkbox" data-category="${category}" ${enabled ? 'checked' : ''} />
-      </label>`;
-    })
+/** Filter chips in display order, with the outline colour; iRail's ~40 categories fold into these. */
+const TRAIN_GROUPS: Array<[group: string, color: string]> = [
+  ['IC', lineHex('IC', 'IC')],
+  ['L', lineHex('L', 'L')],
+  ['P', lineHex('P', 'P')],
+  ['S', lineHex('S1', 'S1')],
+  ['International', '#c0392b'],
+  ['Other', '#8a9099'],
+];
+const INTERNATIONAL = new Set(['EC', 'ICE', 'EUR', 'EST', 'TGV', 'THA', 'IZY', 'NJ', 'EN', 'ECD']);
+
+function trainGroup(category: string): string {
+  if (category === 'IC' || category === 'L' || category === 'P') return category;
+  if (/^S\d*$/.test(category)) return 'S';
+  return INTERNATIONAL.has(category) ? 'International' : 'Other';
+}
+
+const DELAYED = 'Delayed';
+
+/**
+ * "All", a chip per group that has trains right now, and "Delayed". Delayed combines with the
+ * types (delayed IC trains); "All" clears everything.
+ */
+function renderCategoryFilters(groups: Set<string>): void {
+  const chip = (group: string, label: string, color: string, pressed: boolean): string =>
+    `<button class="chip" type="button" data-group="${group}" aria-pressed="${pressed}" style="--chip:${color}">${label}</button>`;
+  categoryFilters.innerHTML =
+    chip('', 'All', 'var(--text)', groupFilter.size === 0 && !delayedFilter) +
+    TRAIN_GROUPS.filter(([group]) => groups.has(group))
+      .map(([group, color]) => chip(group, group, color, groupFilter.has(group)))
+      .join('') +
+    chip(DELAYED, DELAYED, 'var(--warn)', delayedFilter);
+}
+
+function renderSuggestions(): void {
+  const focused = document.activeElement === searchInput;
+  const stationHits = (focused ? stationMatches() : []).map(
+    (station) => `data-station="${escapeHtml(station.id)}">
+      <span class="station-result-icon" aria-hidden="true"></span>${escapeHtml(station.name)}`,
+  );
+  const trainHits = (focused ? trainMatches() : []).map(
+    (train) => `data-train="${escapeHtml(train.id)}">
+      <span class="suggestion-badge" style="background:${lineHex(train.category, train.label)}">${escapeHtml(train.label)}</span>
+      <span class="suggestion-head">${train.cancelled ? '<b>Cancelled</b> · ' : ''}${escapeHtml(train.headsign || stationName(train.nextStopId))}</span>
+      ${train.cancelled ? '' : `<span class="delay ${delayClass(train.delaySec)}">${delayText(train.delaySec)}</span>`}`,
+  );
+  // A number is most likely a train; anything else a station.
+  const hits = /\d/.test(searchText) ? [...trainHits, ...stationHits] : [...stationHits, ...trainHits];
+  suggestionIndex = Math.min(suggestionIndex, Math.max(hits.length - 1, 0));
+  searchSuggestions.innerHTML = hits
+    .map((hit, i) => `<li id="suggestion-${i}" role="option" aria-selected="${i === suggestionIndex}" ${hit}</li>`)
     .join('');
-  updateCategoryAll();
+  searchSuggestions.hidden = hits.length === 0;
+  searchInput.setAttribute('aria-expanded', String(hits.length > 0));
+  if (hits.length) searchInput.setAttribute('aria-activedescendant', `suggestion-${suggestionIndex}`);
+  else searchInput.removeAttribute('aria-activedescendant');
 }
 
-function updateCategoryAll(): void {
-  const anyOn = [...categoryStates.values()].some(Boolean);
-  categoryAll.textContent = anyOn ? 'Deselect all' : 'Select all';
-}
-
-function categoryColor(category: string): string {
-  const palette: Record<string, string> = {
-    IC: '#1f4e9c', S: '#2e8b57', P: '#e67e22', L: '#6b7a8f', T: '#3d6b8e',
-  };
-  return palette[category] ?? '#365f9c';
-}
-
-function renderList(): void {
-  if (!live) return;
-  const trains = live.list().sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  const visible = trains.filter(matches);
-  const stationHits = stationMatches();
-  const stationHtml = stationHits
-    .map(
-      (station) => `<li>
-      <button class="train station-result" type="button" data-station="${escapeHtml(station.id)}">
-        <span class="station-result-icon" aria-hidden="true"></span>
-        <span class="train-head">${escapeHtml(station.name)}</span>
-        <span class="delay muted">station</span>
-      </button>
-    </li>`,
-    )
-    .join('');
-  const html = stationHtml + visible
-    .map(
-      (train) => `<li>
-      <button class="train${train.id === detailId ? ' is-selected' : ''}" type="button" data-id="${train.id}">
-        <span class="train-label">${train.label}</span>
-        <span class="train-head">${train.headsign || stationName(train.nextStopId)}</span>
-        <span class="delay ${train.cancelled ? 'muted' : delayClass(train.delaySec)}">${
-          train.cancelled ? 'cancelled' : delayText(train.delaySec)
-        }</span>
-      </button>
-    </li>`,
-    )
-    .join('');
-  if (html !== lastListHtml) {
-    trainList.innerHTML = html;
-    lastListHtml = html;
-  }
-  emptyNote.hidden = visible.length + stationHits.length > 0;
+function pickSuggestion(option: HTMLElement): void {
+  searchInput.value = '';
+  searchText = '';
+  searchClear.hidden = true;
+  renderSuggestions();
+  if (option.dataset.station) goToStation(option.dataset.station);
+  else if (option.dataset.train) selectTrain(option.dataset.train);
+  filterPanel.hidden = true;
+  countToggle.setAttribute('aria-expanded', 'false');
 }
 
 /** Shared links: ?train=<trip id> or ?station=<station id> reopens what was selected. */
@@ -485,6 +492,9 @@ const SHARED_LINK_ZOOM = 15; // close enough to see the cars or the station's tr
 let resolveMapReady: () => void = () => {};
 /** Camera moves before the map's first load get lost, so shared links wait for it. */
 const mapReady = new Promise<void>((resolve) => (resolveMapReady = resolve));
+
+/** The tab title from index.html; an open train is put in front of it. */
+const SITE_TITLE = document.title;
 
 function setShareParam(key: 'train' | 'station', id: string | null): void {
   const url = new URL(location.href);
@@ -505,18 +515,19 @@ function selectTrain(id: string | null, fly = true): void {
   updateMapPadding();
   if (carsDialog.open && lastDetail?.id !== id) carsDialog.close();
   if (!id) {
+    document.title = SITE_TITLE;
     cab?.exit();
     ride?.exit();
     detail.hidden = true;
     lastDetail = null;
     stopsExpanded = false;
     setFollowing(null);
-    updateListSelection();
     return;
   }
   stationLayer?.close(); // the detail takes the departure board's place
   perf.clickStart();
   const train = live?.get(id);
+  document.title = train ? `Train ${train.label} · ${SITE_TITLE}` : SITE_TITLE;
   if (!train) {
     detail.hidden = true;
     return;
@@ -546,20 +557,12 @@ function selectTrain(id: string | null, fly = true): void {
     renderDetailFooter(cached);
     perf.clickStep('detail-stops', 'click-stops');
   }
-  updateListSelection();
   void loadDetail(id, false);
   void live?.selectedTrip(id).then((trip) => {
     if (!trip || detailId !== id) return;
     perf.clickStep('trip-geometry', 'click-geometry');
   });
   if (fly) live?.flyTo(id);
-}
-
-/** Selection only toggles a class; it must not rebuild the list of every train. */
-function updateListSelection(): void {
-  for (const button of trainList.querySelectorAll<HTMLButtonElement>('button[data-id]')) {
-    button.classList.toggle('is-selected', button.dataset.id === detailId);
-  }
 }
 
 /** Map padding that keeps the focus clear of the side card (desktop) or bottom sheet (phones). */
@@ -988,7 +991,6 @@ async function boot(): Promise<void> {
     stations = result;
     for (const station of stations) live!.stations.set(station.id, station);
     stationLayer?.attach(stations);
-    renderList();
     if (pendingStation) {
       const id = pendingStation;
       pendingStation = null;
@@ -1101,33 +1103,49 @@ async function boot(): Promise<void> {
 
   searchInput.addEventListener('input', () => {
     searchText = searchInput.value;
-    applyFilter();
+    searchClear.hidden = !searchText;
+    suggestionIndex = 0;
+    renderSuggestions();
   });
-  delayedOnly.addEventListener('change', () => {
-    delayedFilter = delayedOnly.checked;
-    applyFilter();
+  searchInput.addEventListener('focus', renderSuggestions);
+  searchInput.addEventListener('blur', () => {
+    searchSuggestions.hidden = true;
+    searchInput.setAttribute('aria-expanded', 'false');
   });
-  categoryFilters.addEventListener('change', (event) => {
-    const input = event.target as HTMLInputElement;
-    if (!input.dataset.category) return;
-    categoryStates.set(input.dataset.category, input.checked);
-    updateCategoryAll();
-    applyFilter();
+  searchInput.addEventListener('keydown', (event) => {
+    const count = searchSuggestions.hidden ? 0 : searchSuggestions.children.length;
+    if (event.key === 'Escape' && count) {
+      event.stopPropagation();
+      searchSuggestions.hidden = true;
+    } else if (event.key === 'Enter' && count) {
+      pickSuggestion(searchSuggestions.children[suggestionIndex] as HTMLElement);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && count) {
+      event.preventDefault();
+      suggestionIndex = (suggestionIndex + (event.key === 'ArrowDown' ? 1 : count - 1)) % count;
+      renderSuggestions();
+    }
   });
-  categoryAll.addEventListener('click', () => {
-    const on = ![...categoryStates.values()].some(Boolean);
-    for (const category of categoryStates.keys()) categoryStates.set(category, on);
-    for (const input of categoryFilters.querySelectorAll<HTMLInputElement>('input[data-category]')) input.checked = on;
-    updateCategoryAll();
-    applyFilter();
+  // mousedown keeps the focus in the input, so the list isn't closed by blur before the click.
+  searchSuggestions.addEventListener('mousedown', (event) => event.preventDefault());
+  searchSuggestions.addEventListener('click', (event) => {
+    const option = (event.target as HTMLElement).closest<HTMLElement>('[role="option"]');
+    if (option) pickSuggestion(option);
   });
-  trainList.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-id], button[data-station]');
-    if (button?.dataset.station) goToStation(button.dataset.station);
-    else if (button?.dataset.id) selectTrain(button.dataset.id);
-    else return;
-    filterPanel.hidden = true;
-    countToggle.setAttribute('aria-expanded', 'false');
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input'));
+    searchInput.focus();
+  });
+  categoryFilters.addEventListener('click', (event) => {
+    const group = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-group]')?.dataset.group;
+    if (group === undefined) return;
+    if (!group) {
+      groupFilter.clear();
+      delayedFilter = false;
+    } else if (group === DELAYED) delayedFilter = !delayedFilter;
+    else if (!groupFilter.delete(group)) groupFilter.add(group);
+    renderCategoryFilters(new Set((live?.list() ?? []).map((train) => trainGroup(train.category))));
+    applyFilter();
   });
   detailStops.addEventListener('click', (event) => {
     const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-stop]')?.dataset.stop;
@@ -1170,7 +1188,6 @@ async function boot(): Promise<void> {
     if (!live) return;
     const count = live.visibleCount;
     countText.textContent = `${count} train${count === 1 ? '' : 's'} running`;
-    renderList();
     if (!debugOverlay.hidden) {
       const stats = live.stats;
       debugOverlay.textContent = `${stats.fps} fps · L0 ${stats.l0} · L1 ${stats.l1} · L2 ${stats.l2} · cars ${stats.cars}`;
@@ -1274,13 +1291,11 @@ function connect(liveTrains: LiveTrains): void {
     if (message.type === 'diff' && detailId && message.remove.includes(detailId)) {
       selectTrain(null);
     }
-    renderList();
-    const categories = [...new Set(liveTrains.list().map((train) => train.category))].sort();
-    const key = categories.join(',');
+    const groups = new Set(liveTrains.list().map((train) => trainGroup(train.category)));
+    const key = [...groups].sort().join(',');
     if (key !== knownCategories) {
       knownCategories = key;
-      for (const category of categories) if (!categoryStates.has(category)) categoryStates.set(category, true);
-      renderCategoryFilters(categories);
+      renderCategoryFilters(groups);
     }
   };
   socket.onclose = () => {

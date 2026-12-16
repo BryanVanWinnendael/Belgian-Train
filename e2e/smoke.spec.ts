@@ -57,14 +57,18 @@ test('filters the list, opens detail, follows and switches 2D/3D and dark mode',
   await openApp(page);
   await openFilters(page);
 
-  const firstRow = page.locator('#train-list .train').first();
-  const label = (await firstRow.locator('.train-label').innerText()).trim();
+  // A running train: a cancelled one has no position for the shared link to fly to.
+  const label = await page.evaluate(() =>
+    (window as unknown as { __live: { list(): Array<{ label: string; cancelled: boolean }> } }).__live
+      .list()
+      .find((train) => !train.cancelled)!.label,
+  );
 
   await page.locator('#search').fill(label);
-  await expect(page.locator('#train-list .train')).toHaveCount(1);
-  await expect(page.locator('#train-list .train-label')).toHaveText(label);
+  const option = page.locator('#search-suggestions [data-train]').first();
+  await expect(option.locator('.suggestion-badge')).toHaveText(label);
 
-  await page.locator('#train-list .train').first().click();
+  await option.click();
   await expect(page.locator('#detail')).toBeVisible();
   await expect(page.locator('#detail-badge')).toHaveText(label.split(/\s+/)[0]!);
   await expect(page.locator('#detail-number')).toHaveText(label.split(/\s+/).slice(1).join(' '));
@@ -133,7 +137,7 @@ test('a station board is shareable through the URL', async ({ page, isMobile }) 
   await openApp(page);
   await openFilters(page);
   await page.locator('#search').fill('Brussel');
-  await page.locator('#train-list .station-result').first().click();
+  await page.locator('#search-suggestions [role="option"]').first().click();
   await expect(page.locator('#station-board')).toBeVisible();
   await expect(page).toHaveURL(/[?&]station=/);
   await page.reload();
@@ -275,7 +279,8 @@ test('mobile layout keeps the filters and attribution usable', async ({ page, is
   await openApp(page);
   await openFilters(page);
   await expect(page.locator('#filter-panel')).toBeVisible();
-  await page.locator('#train-list .train').first().click();
+  await page.locator('#search').fill('1');
+  await page.locator('#search-suggestions [data-train]').first().click();
   await expect(page.locator('#detail')).toBeVisible();
   await expect(page.locator('.footer-status')).toBeVisible();
 });
