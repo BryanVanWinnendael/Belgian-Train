@@ -94,6 +94,10 @@ func buildApp(cfg *Config) (*App, error) {
 	}
 	app.feed = newFeed(&app.mu, client, mode, app.clock, cfg.DataDir, mode == "live", app.schedule, info, warn)
 	app.feed.gtfsURL = cfg.GTFSBaseURL
+	app.feed.useKey(cfg.GTFSBaseURL, cfg.GTFSAPIKey)
+	if mode == "live" && cfg.GTFSAPIKey == "" {
+		warn("GTFS_API_KEY is not set: anonymous access allows only 100 requests/day, fewer than the trip-update polls")
+	}
 	started := time.Now()
 	if err := app.feed.loadStations(); err != nil {
 		return nil, err

@@ -56,6 +56,7 @@ type Config struct {
 	IRailUserAgent            string
 	IRailBaseURL              string
 	GTFSBaseURL               string // NMBS GTFS + GTFS-RT feed (timetable, delays, cancellations, platforms)
+	GTFSAPIKey                string // Belgian Mobility Standard key; anonymous access allows only 100 requests/day
 	CompositionNegativeTTLMin float64
 }
 
@@ -182,7 +183,8 @@ func loadConfig(root string, lookup lookupFunc) *Config {
 		IRailMaxRps:               math.Min(iRailMaxRPS, math.Max(0.1, num("IRAIL_MAX_RPS", 2))),
 		IRailUserAgent:            str("IRAIL_USER_AGENT", "belgiantrain/0.1 (https://example.invalid; contact@example.invalid)"),
 		IRailBaseURL:              str("IRAIL_BASE_URL", "https://api.irail.be"),
-		GTFSBaseURL:               str("GTFS_BASE_URL", "https://api-management-discovery-production.azure-api.net/api/gtfs/feed/nmbssncb"),
+		GTFSBaseURL:               str("GTFS_BASE_URL", gtfsDefaultURL(str("GTFS_API_KEY", ""))),
+		GTFSAPIKey:                str("GTFS_API_KEY", ""),
 		CompositionNegativeTTLMin: num("COMPOSITION_NEGATIVE_TTL_MIN", 20),
 	}
 }
@@ -213,6 +215,14 @@ func loadEnvFile(path string) {
 			_ = os.Setenv(key, value)
 		}
 	}
+}
+
+// gtfsDefaultURL: keyed requests go to api.belgianmobility.io, anonymous ones to the discovery host.
+func gtfsDefaultURL(key string) string {
+	if key != "" {
+		return "https://api.belgianmobility.io/api/gtfs/feed/nmbssncb"
+	}
+	return "https://api-management-discovery-production.azure-api.net/api/gtfs/feed/nmbssncb"
 }
 
 func wallClock() float64 { return float64(time.Now().UnixMilli()) }

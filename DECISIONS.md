@@ -58,7 +58,13 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
   The GTFS parsing and RT rules are covered by an in-memory zip in `server/server_test.go`.
 - **Health reports feed freshness** (`Health.feed`: stations, trips, age of the trip updates, last
   fetch, poll interval, errors; stale after 180 s + one poll interval). The pill shows `data Ns old`,
-  `live data stale` or `offline fixture`. Attribution: `Source: NMBS/SNCB open data · iRail API`.
+  `live data stale` or `offline fixture`. Attribution: `Source: NMBS-SNCB – Open Data – <feed_version> (CC BY 4.0; positions
+  estimated by this app) · iRail API`: the Belgian Mobility terms' format (§4) with the date from the
+  zip's `feed_info.txt`, plus the licence link and change note CC BY 4.0 asks for.
+- **GTFS needs a Belgian Mobility Standard key in production.** Anonymous access allows 100
+  requests/day; polling uses up to ~2,900. Standard (free, 12,000/day, 500/min) sends the key as
+  `bmc-partner-key` to `api.belgianmobility.io`. The header is only added for that host, so a
+  redirect cannot leak it.
 
 ## Server
 

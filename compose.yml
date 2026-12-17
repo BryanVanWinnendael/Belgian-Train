@@ -6,6 +6,6 @@ services:
     restart: unless-stopped
     ports:
       - '127.0.0.1:3001:3001' # only nginx on this host reaches it
-    env_file: .env # at least IRAIL_USER_AGENT with your own contact details
+    env_file: .env # at least GTFS_API_KEY and IRAIL_USER_AGENT with your own contact details
     volumes:
       - ./data:/app/data # rail-graph.json, *.pmtiles, cache/; must be owned by uid 1000

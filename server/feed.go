@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -169,6 +170,25 @@ func newFeed(mu *sync.Mutex, client *IrailClient, mode string, clock func() floa
 		mu: mu, client: client, mode: mode, clock: clock, dataDir: dataDir, persist: persist, log: log, warn: warn,
 		schedule: schedule, importance: map[string]float64{}, pollEvery: rtPollIdle,
 		http: &http.Client{Timeout: 60 * time.Second},
+	}
+}
+
+// gtfsKeyTransport sends the Belgian Mobility key in `bmc-partner-key`, only to the feed's own host
+// so a redirect elsewhere (e.g. blob storage for the zip) does not leak it.
+type gtfsKeyTransport struct{ host, key string }
+
+func (t gtfsKeyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host == t.host {
+		r = r.Clone(r.Context())
+		r.Header.Set("bmc-partner-key", t.key)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// useKey sends key with every GTFS request to baseURL's host.
+func (f *Feed) useKey(baseURL, key string) {
+	if u, err := url.Parse(baseURL); err == nil && key != "" {
+		f.http.Transport = gtfsKeyTransport{host: u.Host, key: key}
 	}
 }
 

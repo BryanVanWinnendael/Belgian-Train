@@ -19,7 +19,16 @@ import (
 
 // REST routes, PMTiles range serving, compression, security headers and static web/dist.
 
-const attribution = "Source: NMBS/SNCB open data · iRail API"
+// attribution follows the Belgian Mobility terms (§4: "Source: [PTO Name] – Open Data – [Date of
+// dataset update]") and CC BY 4.0 (licence link, and a note that positions are derived, not published).
+// MapLibre renders it as HTML.
+func attribution(version string) string {
+	source := "Source: NMBS-SNCB – Open Data"
+	if version != "" {
+		source += " – " + version
+	}
+	return source + ` (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>; positions estimated by this app) · iRail API`
+}
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	data, err := json.Marshal(v)
@@ -305,13 +314,19 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) config(w http.ResponseWriter, r *http.Request) {
 	c := a.cfg
+	version := ""
+	a.mu.Lock()
+	if a.feed.timetable != nil {
+		version = a.feed.timetable.version
+	}
+	a.mu.Unlock()
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	writeJSON(w, r, http.StatusOK, map[string]any{
 		"mode": a.feed.mode, "mapStyleLight": c.MapStyleLight, "mapStyleDark": c.MapStyleDark,
 		"terrainEnabled": c.TerrainEnabled, "terrainTilesUrl": c.TerrainTilesURL, "terrainExaggeration": c.TerrainExaggeration,
 		"railLinesUrl": c.RailLinesURL, "buildingTilesUrl": c.BuildingTilesURL,
 		"openRailwayMapStyle": c.OpenRailwayMapStyle, "openRailwayMapTileSize": c.OpenRailwayMapTileSize,
-		"attribution": attribution, "maxSpeedKmh": c.MaxSpeedKmh,
+		"attribution": attribution(version), "maxSpeedKmh": c.MaxSpeedKmh,
 		"clockOffsetMs": 0, // the browser derives this from serverNowMs
 		"wsUrl":         "/ws", "projection": c.Projection, "startPitch": c.StartPitch, "allowFlat": c.AllowFlat,
 		"minPitch": c.MinPitch, "mapBounds": c.MapBounds, "outsideMode": c.OutsideMode,

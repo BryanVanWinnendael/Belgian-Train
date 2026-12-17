@@ -34,6 +34,7 @@ type gtfsTimetable struct {
 	stopIdx  map[string]int32
 	stations map[string]Station // GTFS station data by iRail id, for stations the iRail list lacks
 	trips    []*gtfsTrip
+	version  string // feed_info.txt feed_version, e.g. 2026-12-16: the "date of dataset update" to credit
 }
 
 // irailStationID maps gs:nmbssncb:S8814001 / gs:nmbssncb:8814001_10 to BE.NMBS.008814001, the
@@ -145,6 +146,7 @@ func loadTimetable(path string, serviceDates []string) (*gtfsTimetable, error) {
 		return nil, err
 	}
 	tt := &gtfsTimetable{dates: serviceDates, stopIdx: map[string]int32{}, stations: map[string]Station{}}
+	_ = eachRow(z, "feed_info.txt", func(get func(string) string) { tt.version = strings.TrimSpace(get("feed_version")) }) // optional file
 
 	categories := map[string]string{} // route_id -> IC, S1, P...; rail routes only
 	err = eachRow(z, "routes.txt", func(get func(string) string) {

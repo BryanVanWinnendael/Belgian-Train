@@ -88,7 +88,7 @@ api.irail.be (token bucket, IRAIL_MAX_RPS)    │                          │
 
 ## Live feed
 
-- **Timetable**: the NMBS GTFS zip (`GTFS_BASE_URL`, no key) is downloaded when older than 20 h and
+- **Timetable**: the NMBS GTFS zip (`GTFS_API_KEY`, see Configuration) is downloaded when older than 20 h and
   parsed once per Brussels day. Trains from 30 min ago to 3 h ahead are kept; buses are skipped.
 - **Trip updates** (GTFS-RT): polled every 30 s while someone has the map open, every 5 min
   otherwise. They give per-stop delays, skipped stops, cancellations and platform changes.
@@ -223,7 +223,9 @@ Building extrusions can use real heights. The pipeline is offline; the app only 
 
 ## Configuration
 
-Copy `.env.example` to `.env`; every variable is documented there. The main ones: `GTFS_BASE_URL`,
+Copy `.env.example` to `.env`; every variable is documented there. The main ones: `GTFS_API_KEY`
+(a free Standard key from the [Belgian Mobility developer portal](https://api-management-opendata-production.developer.azure-api.net):
+sign up, then Profile → subscribe to Standard; anonymous access allows only 100 requests/day),
 `IRAIL_USER_AGENT` (required by iRail: app, website and contact), `IRAIL_MAX_RPS` (default 2, max 3),
 `IRAIL_FIXTURE` and `DEMO_TIME` (dev only), plus the map, geometry, train-rendering and composition
 settings named above.
@@ -252,7 +254,7 @@ docker run --rm -p 3001:3001 -e IRAIL_FIXTURE=fixtures/irail.json -e DEMO_TIME=0
 # http://localhost:3001
 ```
 
-For live data drop `IRAIL_FIXTURE`/`DEMO_TIME`, set `IRAIL_USER_AGENT`, and mount `data/` as a
+For live data drop `IRAIL_FIXTURE`/`DEMO_TIME`, set `GTFS_API_KEY` and `IRAIL_USER_AGENT`, and mount `data/` as a
 writable volume (rail graph, caches). The image has a health check on `/api/health`.
 
 ### Deploy from GHCR
@@ -268,7 +270,7 @@ mkdir -p data/cache
 scp dev:belgiantrain/data/{rail-graph.json,rail-lines.pmtiles,buildings.pmtiles} data/
 scp dev:belgiantrain/data/cache/geometry.bin data/cache/   # optional: skips re-routing
 sudo chown -R 1000:1000 data                               # the image runs as uid 1000
-cp .env.example .env   # set IRAIL_USER_AGENT
+cp .env.example .env   # set GTFS_API_KEY and IRAIL_USER_AGENT
 docker compose pull && docker compose up -d   # also to update
 ```
 
@@ -303,17 +305,21 @@ on (its public server is not meant for heavy traffic).
 ## Data attribution
 
 - **Trains**: timetables, delays, cancellations and platforms come from the NMBS/SNCB open GTFS
-  and GTFS-RT feeds, which NMBS offers for free on
-  [data.belgianmobility.io](https://data.belgianmobility.io). The station list, occupancy,
+  and GTFS-RT feeds on [data.belgianmobility.io](https://data.belgianmobility.io), licensed
+  CC BY 4.0. The station list, occupancy,
   disturbances and compositions come from the [iRail API](https://docs.irail.be), a community API
   on top of NMBS/SNCB data. Positions and speeds are estimated by this app; neither source provides
   GPS.
-- **Where it is shown**: the map's "i" reads `Source: NMBS/SNCB open data · iRail API`
-  (`server/http.go`), and the train card ends with `Source: SNCB/NMBS · iRail`.
+- **Where it is shown**: the map's "i" reads `Source: NMBS-SNCB – Open Data – 2026-12-16 (CC BY 4.0;
+  positions estimated by this app) · iRail API`: the format the Belgian Mobility terms require, with
+  the date from the timetable's `feed_info.txt`, plus the licence link and change note CC BY 4.0 asks
+  for (`server/http.go`). The train card ends with
+  `Source: NMBS-SNCB Open Data (CC BY 4.0), position estimated · iRail`.
 - **Map**: OpenFreeMap / OpenMapTiles / © OpenStreetMap contributors and Natural Earth, in
   MapLibre's attribution control. The OpenRailwayMap overlay adds its own credit (CC-BY-SA 2.0) while
   on. A building tileset built from Overture/OSM is ODbL and needs an OpenStreetMap / Overture credit.
 
 Before publishing, check the current terms on data.belgianmobility.io and
 [docs.irail.be](https://docs.irail.be), stay within the iRail request limit, and keep all
-attribution visible if you fork this project.
+attribution visible if you fork this project. The GTFS key is personal: a fork needs its own, never
+commit or share it, and tell Belgian Mobility if it leaks.

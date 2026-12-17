@@ -690,10 +690,12 @@ function renderDetailBase(train: TrainView): void {
     parts.push('<span class="composition-loading">loading composition…</span>');
   }
   detailMeta.innerHTML = parts.join('<span class="dot" aria-hidden="true">·</span>');
-  if (!detailSource.textContent) detailSource.textContent = 'Source: SNCB/NMBS · iRail';
+  if (!detailSource.textContent) detailSource.textContent = TRAIN_SOURCE;
 }
 
 const OCCUPANCY_LABEL = { low: 'Low', medium: 'Medium', high: 'High' } as const;
+/** CC BY 4.0 asks to say what was changed: the times are NMBS-SNCB's, the position is our estimate. */
+const TRAIN_SOURCE = 'Source: NMBS-SNCB Open Data (CC BY 4.0), position estimated · iRail';
 const PERSON_SVG =
   '<svg viewBox="0 0 10 14" aria-hidden="true"><circle cx="5" cy="3" r="2.6"/><path d="M0.6 14v-3.6C0.6 8 2.6 6.6 5 6.6S9.4 8 9.4 10.4V14z"/></svg>';
 
@@ -803,7 +805,7 @@ function renderDetailFooter(train: TrainDetail): void {
   }
   detailNote.textContent = notes.join(' ');
   detailNote.hidden = notes.length === 0;
-  const source = ['Source: SNCB/NMBS · iRail'];
+  const source = [TRAIN_SOURCE];
   if (composition) source.push(composition.source === 'estimated' ? 'composition estimated' : `composition ${composition.source}`);
   detailSource.textContent = source.join(' · ');
 }
