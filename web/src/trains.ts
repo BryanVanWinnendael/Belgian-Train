@@ -1,5 +1,5 @@
 import { PathLayer, TextLayer } from '@deck.gl/layers';
-import type { Layer, PickingInfo } from '@deck.gl/core';
+import { MapView, type Layer, type PickingInfo } from '@deck.gl/core';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent } from 'maplibre-gl';
 import {
@@ -10,6 +10,8 @@ import {
   lodFor,
   metersPerPixel,
   pointAtDistance,
+  pointAtDistanceRaw,
+  segmentIndex,
   trainLengthPx,
   type CompositionSummary,
   type FeedMode,
@@ -19,12 +21,14 @@ import {
 } from '@belgiantrain/shared';
 import { lineRgb, readableText, type Rgb, type Rgba } from './colors.js';
 import { api } from './api.js';
-import { IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
+import { FIRST_CLASS_BANDS, IndexedMeshLayer, TRAIN_MESHES } from './trainMesh.js';
 import { FLAT_PITCH, type TerrainElevation } from './map.js';
 
 type Position = [number, number, number];
 
 const CAR_MIN_WIDTH_PX = 6;
+/** Zoomed out a real train is a few pixels; its band stays this long so the direction shows. */
+const BAND_MIN_PX = 28;
 
 interface FrameTrain {
   id: string;
@@ -35,6 +39,8 @@ interface FrameTrain {
   head: number;
   lengthM: number;
   lengthPx: number;
+  /** Drawn band length: the real length, or at least BAND_MIN_PX on screen when zoomed out. */
+  bandM: number;
   bearing: number;
   color: Rgba;
   rgb: Rgb;
@@ -62,6 +68,8 @@ interface CarDatum {
   orientation: [number, number, number];
   scale: [number, number, number];
   color: Rgba;
+  /** Has first-class seats: gets the yellow band. */
+  first: boolean;
   opacity: number;
   label: string;
   middle: Position;
@@ -118,15 +126,17 @@ const DOT_REFRESH_MS = 250;
 function polylineSlice(trip: TripGeometry, startM: number, endM: number): Array<[number, number]> {
   const from = Math.max(0, Math.min(startM, trip.lengthM));
   const to = Math.max(from, Math.min(endM, trip.lengthM));
-  const points: Array<[number, number]> = [];
-  points.push([pointAtDistance(trip, from).point.lon, pointAtDistance(trip, from).point.lat]);
-  for (let i = 0; i < trip.points.length; i += 1) {
+  const start = pointAtDistanceRaw(trip, from);
+  const points: Array<[number, number]> = [[start.lon, start.lat]];
+  // Only the vertices strictly between the two ends; found by binary search, not a full scan.
+  for (let i = segmentIndex(trip.cumulativeM, from); i < trip.points.length; i += 1) {
     const distance = trip.cumulativeM[i] ?? 0;
-    if (distance <= from || distance >= to) continue;
+    if (distance >= to) break;
+    if (distance <= from) continue;
     const point = trip.points[i]!;
     points.push([point.lon, point.lat]);
   }
-  const end = pointAtDistance(trip, to).point;
+  const end = pointAtDistanceRaw(trip, to);
   points.push([end.lon, end.lat]);
   return points;
 }
@@ -141,7 +151,33 @@ export class LiveTrains {
   readonly latest = new Map<string, { lon: number; lat: number; bearing: number }>();
   mode: FeedMode = 'live';
   selectedId: string | null = null;
+  /** Train seen from its own cab: its cars are not drawn and its track is always loaded. */
+  cabId: string | null = null;
+  /** Train in the ride-along view: its track is always loaded, its cars stay visible. */
+  rideId: string | null = null;
   filter: ((train: TrainView) => boolean) | null = null;
+
+  /**
+   * Driver's eye for the cab view: a point just behind the head, looking at the track
+   * `lookAheadM` further on (smooths the bends). Null until the train's track has loaded.
+   */
+  cabPose(id: string, lookAheadM = 120): { lon: number; lat: number; ground: number; bearing: number; head: number } | null {
+    const frame = this.frameData.get(id);
+    if (!frame?.trip) return null;
+    const eye = pointAtDistance(frame.trip, Math.max(0, frame.head - 3)).point;
+    const ahead = pointAtDistance(frame.trip, Math.min(frame.trip.lengthM, frame.head + lookAheadM)).point;
+    const toRad = Math.PI / 180;
+    const dLon = (ahead.lon - eye.lon) * Math.cos(eye.lat * toRad);
+    const dLat = ahead.lat - eye.lat;
+    const bearing = dLon === 0 && dLat === 0 ? frame.bearing : Math.atan2(dLon, dLat) / toRad;
+    return { lon: eye.lon, lat: eye.lat, ground: frame.position[2] - 8, bearing, head: frame.head };
+  }
+
+  /** The middle of the train and its track, for the ride-along camera. Null until the track has loaded. */
+  ridePose(id: string): { lon: number; lat: number; bearing: number; head: number; trip: TripGeometry } | null {
+    const frame = this.frameData.get(id);
+    return frame?.trip ? { ...frame.middle, head: frame.head, trip: frame.trip } : null;
+  }
 
   private readonly trains = new Map<string, TrainView>();
   private readonly trips = new Map<string, TripGeometry>();
@@ -159,8 +195,12 @@ export class LiveTrains {
   private levels = { l0: 0, l1: 0, l2: 0 };
   private carCount = 0;
   private pickedTrainThisPointer = false;
+  /** View and selection the layers were last built for, and when; see frame(). */
+  private builtKey = '';
+  private builtAt = 0;
   private dotsPushedAt = 0;
   private dotsSelectedId: string | null = null;
+  private fovy = 0;
 
   constructor(
     private readonly map: MapLibreMap,
@@ -213,6 +253,7 @@ export class LiveTrains {
 
   /** Re-run on every style load: the dark-mode switch replaces the style and drops added layers. */
   private addDotLayers = (): void => {
+    this.redraw();
     if (this.map.getSource(DOT_SOURCE)) return;
     this.map.addSource(DOT_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     // MapLibre strokes outside circle-radius, deck stroked inside, so radii are minus the stroke.
@@ -343,10 +384,17 @@ export class LiveTrains {
 
   setLabels(visible: boolean): void {
     this.labelsVisible = visible;
+    this.redraw();
   }
 
   setTrails(visible: boolean): void {
     this.trailsVisible = visible;
+    this.redraw();
+  }
+
+  /** Rebuild the layers on the next frame instead of waiting out the zoomed-out throttle. */
+  redraw(): void {
+    this.builtAt = 0;
   }
 
   flyTo(id: string, minZoom = 11): void {
@@ -411,7 +459,7 @@ export class LiveTrains {
     );
   };
 
-  private frameTrain(train: TrainView, now: number): FrameTrain | null {
+  private frameTrain(train: TrainView, now: number, bounds: { contains(point: [number, number]): boolean }): FrameTrain | null {
     const head = headDistanceAt(train, now);
     const composition: CompositionSummary | null = train.composition ?? null;
     const lengthM = composition?.totalLengthM ?? 78;
@@ -429,7 +477,14 @@ export class LiveTrains {
     let lon = train.lon;
     let lat = train.lat;
     let bearing = train.bearing ?? 0;
-    const needsTrip = lod.carsOpacity > 0.02 || (train.id === this.selectedId && this.trailsVisible);
+    // Zoomed out, on-screen trains also get their track so they show as a band along it.
+    const onScreenPill = lod.pillOpacity > 0.02 && lon !== undefined && lat !== undefined && bounds.contains([lon, lat]);
+    const needsTrip =
+      lod.carsOpacity > 0.02 ||
+      onScreenPill ||
+      train.id === this.cabId ||
+      train.id === this.rideId ||
+      (train.id === this.selectedId && this.trailsVisible);
     if (needsTrip || lon === undefined || lat === undefined) {
       void this.ensureTrip(train.tripId);
       trip = this.trips.get(train.tripId) ?? null;
@@ -448,6 +503,8 @@ export class LiveTrains {
       lod.level = 'L1';
     }
 
+    const lengthPx = trainLengthPx(lengthM, lat, zoom);
+    const bandM = lod.level === 'L1' ? lengthM * Math.max(1, BAND_MIN_PX / lengthPx) : lengthM;
     let middle = { lon, lat, bearing };
     if (trip) {
       const pose = pointAtDistance(trip, Math.max(0, head - lengthM / 2));
@@ -466,6 +523,7 @@ export class LiveTrains {
         head,
         lengthM,
         lengthPx: 0,
+        bandM: 0,
         bearing: 0,
         color,
         rgb,
@@ -484,7 +542,8 @@ export class LiveTrains {
     frame.trip = trip;
     frame.head = head;
     frame.lengthM = lengthM;
-    frame.lengthPx = trainLengthPx(lengthM, lat, zoom);
+    frame.lengthPx = lengthPx;
+    frame.bandM = bandM;
     frame.bearing = bearing;
     frame.color = color;
     frame.rgb = rgb;
@@ -512,21 +571,34 @@ export class LiveTrains {
     }
     this.lastFrameAt = stamp;
 
+    // Zoomed out a train moves well under a pixel per frame, so rebuilding every layer 60 times a
+    // second is wasted work. Rebuild once the fastest train (~45 m/s) could have moved half a
+    // pixel, at most every 250 ms; at once on zoom, tilt, rotation or selection changes. Panning
+    // needs no rebuild: the layers are in map coordinates and the view is padded below.
+    const viewKey = [this.map.getZoom(), this.map.getPitch(), this.map.getBearing(), this.selectedId, this.cabId, this.rideId].join('|');
+    const metersPerPx = metersPerPixel(this.map.getCenter().lat, this.map.getZoom());
+    const interval = this.cabId || this.rideId ? 0 : Math.min(250, ((0.5 * metersPerPx) / 45) * 1000);
+    if (viewKey === this.builtKey && stamp - this.builtAt < interval) return;
+    this.builtKey = viewKey;
+    this.builtAt = stamp;
+
     const bounds = this.map.getBounds();
+    const padLon = (bounds.getEast() - bounds.getWest()) / 4;
+    const padLat = (bounds.getNorth() - bounds.getSouth()) / 4;
     const frames: FrameTrain[] = [];
     const allFrames: FrameTrain[] = [];
     let carTrains = 0;
     for (const train of this.visibleTrains()) {
       if (train.cancelled) continue;
-      const frame = this.frameTrain(train, now);
+      const frame = this.frameTrain(train, now, bounds);
       if (!frame) continue;
       allFrames.push(frame);
       const inside =
         frame.train.id === this.selectedId ||
-        (frame.position[0] >= bounds.getWest() &&
-          frame.position[0] <= bounds.getEast() &&
-          frame.position[1] >= bounds.getSouth() &&
-          frame.position[1] <= bounds.getNorth());
+        (frame.position[0] >= bounds.getWest() - padLon &&
+          frame.position[0] <= bounds.getEast() + padLon &&
+          frame.position[1] >= bounds.getSouth() - padLat &&
+          frame.position[1] <= bounds.getNorth() + padLat);
       if (!inside) continue;
       frames.push(frame);
     }
@@ -550,7 +622,8 @@ export class LiveTrains {
     const flat = this.map.getPitch() < FLAT_PITCH;
     const flatTrains: FrameTrain[] = [];
     for (const frame of frames) {
-      if (frame.carsOpacity <= 0.02 || !frame.trip) continue;
+      // The cab view sits inside this train: drawing its own cars would block the windscreen.
+      if (frame.carsOpacity <= 0.02 || !frame.trip || frame.id === this.cabId) continue;
       if (carTrains >= this.options.maxCarTrains) break;
       carTrains += 1;
       if (flat) {
@@ -574,6 +647,7 @@ export class LiveTrains {
           // The meshes span -1..1, so each axis scale is half the real dimension.
           scale: [placement.lengthM / 2, carWidthM / 2, this.options.carHeightM / 2],
           color: carColor,
+          first: composition?.firstClass?.includes(index) ?? false,
           opacity: frame.carsOpacity,
           label: frame.label,
           middle: [frame.middle.lon, frame.middle.lat, this.options.carHeightM + 14],
@@ -592,6 +666,16 @@ export class LiveTrains {
       l2: carLabels.length + flatTrains.length,
     };
     this.carCount = carData.length;
+    // Zoomed out (pill level), trains whose track has arrived are a thinner band too.
+    const bandTrains = flatTrains.concat(
+      frames.filter((frame) => frame.level === 'L1' && frame.trip && frame.id !== this.cabId),
+    );
+    // Casing and band draw the same path: slice each track once per frame, not once per layer.
+    const bandPaths = new Map(
+      bandTrains.map((frame) => [frame.id, polylineSlice(frame.trip!, frame.head - frame.bandM, frame.head)]),
+    );
+    const zoomedOut = (frame: FrameTrain): boolean => frame.level === 'L1';
+    const bandAlpha = (frame: FrameTrain): number => (zoomedOut(frame) ? 1 : frame.carsOpacity);
 
     const selected = frames.find((frame) => frame.id === this.selectedId) ?? null;
     const selectedPath =
@@ -619,19 +703,19 @@ export class LiveTrains {
       }),
       // Flat 2D trains: a white (or delay-coloured) casing under a line-coloured band.
       ...[
-        { id: 'train-flat-casing', width: 18, color: (frame: FrameTrain): Rgba => labelBorder(frame.train) },
-        { id: 'train-flat', width: 13, color: (frame: FrameTrain): Rgba => [...frame.rgb, 255] },
+        { id: 'train-flat-casing', width: 18, thin: 10, color: (frame: FrameTrain): Rgba => labelBorder(frame.train) },
+        { id: 'train-flat', width: 13, thin: 6, color: (frame: FrameTrain): Rgba => [...frame.rgb, 255] },
       ].map(
         (band) =>
           new PathLayer<FrameTrain>({
             id: band.id,
-            data: flatTrains,
-            getPath: (frame) => polylineSlice(frame.trip!, frame.head - frame.lengthM, frame.head),
+            data: bandTrains,
+            getPath: (frame) => bandPaths.get(frame.id)!,
             getColor: (frame) => {
               const color = band.color(frame);
-              return [color[0], color[1], color[2], Math.round(255 * frame.carsOpacity)];
+              return [color[0], color[1], color[2], Math.round(255 * bandAlpha(frame))];
             },
-            getWidth: band.width,
+            getWidth: (frame) => (zoomedOut(frame) ? band.thin : band.width),
             widthUnits: 'pixels',
             rounded: true,
             parameters: { depthCompare: 'always' },
@@ -645,6 +729,21 @@ export class LiveTrains {
             },
           }),
       ),
+      // Front marker: a lighter dash just inside the head, so the direction of travel shows.
+      new PathLayer<FrameTrain>({
+        id: 'train-flat-front',
+        data: bandTrains.filter((frame) => zoomedOut(frame) || frame.lengthPx > 30),
+        getPath: (frame) => {
+          const metersPerPx = frame.lengthM / frame.lengthPx;
+          const [from, to] = zoomedOut(frame) ? [10, 3] : [16, 5];
+          return polylineSlice(frame.trip!, frame.head - from * metersPerPx, frame.head - to * metersPerPx);
+        },
+        getColor: (frame) => [255, 255, 255, Math.round((zoomedOut(frame) ? 190 : 150) * bandAlpha(frame))],
+        getWidth: (frame) => (zoomedOut(frame) ? 3 : 6),
+        widthUnits: 'pixels',
+        rounded: true,
+        parameters: { depthCompare: 'always' },
+      }),
       new TextLayer<FrameTrain>({
         id: 'train-flat-labels',
         // Only where the label fits inside the band.
@@ -698,10 +797,30 @@ export class LiveTrains {
             },
           }),
       ),
+      // First class: the yellow band above the windows, as on the real coaches. Not pickable, so
+      // clicks land on the car underneath.
+      ...(Object.keys(FIRST_CLASS_BANDS) as Array<keyof typeof FIRST_CLASS_BANDS>).map(
+        (mesh) =>
+          new IndexedMeshLayer<CarDatum>({
+            id: `train-first-class-${mesh}`,
+            data: carData.filter((datum) => datum.first && datum.mesh === mesh),
+            mesh: FIRST_CLASS_BANDS[mesh],
+            getPosition: (datum) => datum.position,
+            getOrientation: (datum) => datum.orientation,
+            getScale: (datum) => datum.scale,
+            getColor: (datum) => [242, 194, 0, datum.color[3]],
+          }),
+      ),
       new TextLayer<FrameTrain>({
         id: 'train-pills',
         data: pills,
-        getPosition: (frame) => [frame.position[0], frame.position[1], frame.position[2] + 18],
+        // With a band under it, the pill sits just above the band's middle instead of on the head.
+        getPosition: (frame) => {
+          if (!frame.trip) return [frame.position[0], frame.position[1], frame.position[2] + 18];
+          const point = pointAtDistanceRaw(frame.trip, Math.max(0, frame.head - frame.bandM / 2));
+          return [point.lon, point.lat, frame.position[2] + 18];
+        },
+        getPixelOffset: (frame) => (frame.trip ? [0, -17] : [0, 0]),
         getText: (frame) => frame.label,
         getSize: 13,
         sizeUnits: 'pixels',
@@ -755,6 +874,15 @@ export class LiveTrains {
       }),
     ];
 
-    this.overlay.setProps({ layers });
+    // deck's MapLibre bridge doesn't pass the FOV on, so with the cab's wider FOV the
+    // cars were drawn with deck's default (~37°) and floated off the track up close.
+    const fovy = this.map.getVerticalFieldOfView();
+    if (fovy !== this.fovy) {
+      this.fovy = fovy;
+      // The overlay's props type pins `views` to null, but it does take a 'maplibre' view.
+      this.overlay.setProps({ layers, views: new MapView({ id: 'maplibre', fovy }) as never });
+    } else {
+      this.overlay.setProps({ layers });
+    }
   };
 }

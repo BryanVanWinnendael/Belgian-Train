@@ -179,6 +179,25 @@ function buildCar(options: { noseFront: boolean; noseRear: boolean; windows: num
   return builder.mesh();
 }
 
+/**
+ * First-class band: a thin strip on each side between the windows (top z 0.5) and the roof
+ * (z 0.62), standing just proud of the wall so it never z-fights. Drawn in yellow by its own layer.
+ */
+function buildBand(rear: number, front: number): TrainMesh {
+  const builder = new Builder();
+  for (const side of [1, -1]) {
+    const [y0, y1] = side > 0 ? [0.99, 1.07] : [-1.07, -0.99];
+    builder.box([rear + 0.03, y0, 0.5], [front - 0.03, y1, 0.64], BODY);
+  }
+  return builder.mesh();
+}
+
+/** Bands for the meshes that can carry first class: the full coach, and a cab up to its nose. */
+export const FIRST_CLASS_BANDS = {
+  coach: buildBand(-1, 1),
+  cab: buildBand(-1, NOSE_X),
+};
+
 /** One mesh per unit kind; a rear cab is the front cab drawn turned around. */
 export const TRAIN_MESHES = {
   coach: buildCar({ noseFront: false, noseRear: false, windows: 9 }),

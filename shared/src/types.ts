@@ -56,6 +56,23 @@ export interface CompositionSummary {
   materials?: string[];
   /** Number of composition segments; >1 for trains that split/join. */
   segments?: number;
+  /** Indexes of the units with first-class seats (iRail compositions only). */
+  firstClass?: number[];
+  /** Seats and facilities per unit, aligned with `units`. Only in train detail, not the live feed. */
+  cars?: Car[];
+}
+
+/** One unit's seats and facilities as iRail reports them. */
+export interface Car {
+  /** e.g. M7BDXH; empty when iRail does not name the type. */
+  material?: string;
+  first: number;
+  second: number;
+  toilet?: boolean;
+  airco?: boolean;
+  bike?: boolean;
+  wheelchair?: boolean;
+  outlets?: boolean;
 }
 
 export interface TrainView {

@@ -179,9 +179,21 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
 
 ## Trains
 
-- **Three LODs, exactly one visible.** Dot below zoom 9.25 (`DOT_MAX_ZOOM`) → numbered pill → true-scale
-  cars once the projected train length reaches `CAR_LOD_MIN_PX`. They used to cross-fade, which drew
-  a dot and a pill (or a pill and cars) for the same train at once.
+- **Three LODs, exactly one visible.** Dot below zoom 9.25 (`DOT_MAX_ZOOM`) → band and numbered pill →
+  true-scale cars once the projected train length reaches `CAR_LOD_MIN_PX`. They used to cross-fade,
+  which drew a dot and a pill (or a pill and cars) for the same train at once.
+- **Zoomed-out trains are a band along the track, not just a pill.** At true scale a train is a few
+  pixels long there, so the band is stretched to at least `BAND_MIN_PX` (28 px) behind the head, with
+  a white front dash for direction; the pill sits above its middle. In 2D, cars are flat bands too;
+  3D models only appear when tilted.
+- **Train layers are rebuilt only when they would visibly change.** `LiveTrains.frame` skips the
+  rebuild until the fastest train (~45 m/s) could have moved half a pixel, at most every 250 ms, or
+  the zoom, tilt, rotation or selection changes; filters, toggles and style loads call `redraw()`.
+  Cab and ride views rebuild every frame. Panning needs no rebuild because layers are in map
+  coordinates and trains a quarter of a screen outside the view are kept. Idle map renders dropped
+  from 57–144/s to 8/s zoomed out.
+- **Track lookups use binary search** (`segmentIndex` in `shared/src/geo.ts`): trip polylines have
+  thousands of points and are queried per train per frame; the linear scan was the top CPU cost.
 - **Dots are a MapLibre circle layer, not deck.** deck's ScatterplotLayer drew only ~5 of ~170 dots in
   Helium (Chromium 148, older ANGLE), with the rest pinned to the screen; Zen showed the same. The
   `train-dots` GeoJSON source refreshes at 4 Hz, and `maxzoom: DOT_MAX_ZOOM` hides dots on the same
@@ -190,7 +202,8 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
   `s1Meters`, `tripId`) and the browser runs the shared `positionAt` with a clock offset from
   `serverNowMs`. No per-frame position messages and no drift between server and client.
   `/api/trips/:id/geometry` is cached for 5 minutes with an ETag (a diversion changes the stop
-  list); segment geometry `/api/geometry/:from/:to` is cached for a day.
+  list); segment geometry `/api/geometry/:from/:to` is cached for a day. Trip geometry is sent
+  rounded (`roundedTrip`: 6 decimals ≈ 10 cm, distances to 0.1 m), ~40 % fewer bytes to send and parse.
 - **Cars are procedural 3D meshes** (`web/src/trainMesh.ts`): coach, cab car and locomotive, built
   in code with baked vertex shades (windows, roof, underframe) that multiply the line colour. No glTF
   files or loader, so the bundle barely grows; one mesh layer per shape, and a rear cab is
@@ -205,11 +218,24 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
 - **The route draws with `depthCompare: 'always'`**: it lies on the ground and would z-fight terrain.
 - **Search and filters run in the browser.** A few hundred trains filter instantly and the WebSocket
   stays the only state channel. The selected train is always drawn, even when filtered out.
-- **The train list only touches the DOM when its HTML changes.** Re-rendering every tick detached rows
-  under the mouse and made them hard to click.
+- **No train list; search is a popup of stations and trains.** A list of hundreds of rows was hard to
+  scan and re-rendered constantly; a number in the query ranks trains first, text ranks stations first.
+- **Filters are pills, not switches.** Types (IC, L, P, S, International, Other) plus Delayed, which
+  combines with them. A picked type with several lines gets a second row; picked lines only narrow
+  their own type, so S1 + IC still shows every IC.
 - **Follow is a per-frame `setCenter`**, not a camera animation, and stops on `dragstart`.
+- **Cab view is the MapLibre camera, not a separate 3D scene.** The map camera sits at eye height
+  just behind the head, pitched ~79° with a 60° FOV (max pitch and zoom are raised while inside and
+  restored on exit). The cab interior and dashboard are an HTML/SVG overlay. The train's own cars are
+  skipped (`cabId`). deck's MapLibre bridge does not pass the FOV on, so `trains.ts` sets a
+  `MapView` with the map's `fovy`; otherwise the cars floated off the track up close.
+- **Ride along is scripted camera shots** (above, sides, behind; 12 s each, the last quarter blended
+  into the next) around `ridePose`. Its height profile samples the Terrarium DEM at zoom 10 (~100 m
+  pixels, 120 points), so even a cross-country trip needs only a handful of tiles.
+- **Cab and ride are lazy chunks** (`cab.ts`, `ride.ts`), loaded on first use: they stay out of the
+  startup bundle.
 - **Mobile uses bottom sheets with map padding**, so the selected train is not centred behind a sheet.
-- **The count pill is the only top-level list UI**: search, filters and the list live in its
+- **The count pill is the only top-level list UI**: search and the filter pills live in its
   dropdown. The disturbances button sits next to it. The right stack is compass, 3D/2D, dark
   mode, layers, locate, fullscreen and zoom.
 - **Disturbances are matched to trains by station names, on the server.** iRail's feed has no train
@@ -266,9 +292,7 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
 - **Boot race fix.** The trains chunk can arrive after `style.load`/`load`, so those events are
   recorded right after `createMap` and replayed once the modules are in.
 - **Initial JS** = entry + modulepreloads + the MapLibre worker; `check:size` enforces the budget.
-- **Known one-time cost.** deck.gl's first layer init blocks the main thread for ~1 s while ANGLE links
-  shaders. `KHR_parallel_shader_compile` was tried and reverted: luma.gl 9.4 reads active attributes
-  right after linking, which waits for the link anyway.
+- **Known one-time cost**: ~1 s shader link on first deck.gl init; see `docs/PERFORMANCE.md`.
 
 ## Known issues
 

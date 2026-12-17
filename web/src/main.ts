@@ -29,11 +29,14 @@ import {
   hideLibertyRails,
   type MapOptions,
 } from './map.js';
-import { lineHex } from './colors.js';
+import { lineHex, lineRgb, readableText } from './colors.js';
 import { renderDisturbances } from './disturbances.js';
+import { carsSummary, renderCars } from './cars.js';
 import { perf } from './perf.js';
 import type { LiveTrains } from './trains.js';
 import type { StationLayer } from './stations.js';
+import type { CabInfo, CabView } from './cab.js';
+import type { RideView } from './ride.js';
 import { lightPalette } from './style/palette.light.js';
 import { darkPalette } from './style/palette.dark.js';
 
@@ -64,18 +67,15 @@ app.innerHTML = `
   </div>
 
   <div id="filter-panel" class="filter-panel" hidden>
-    <label class="search">
-      <span class="sr-only">Search trains or stations</span>
-      <input id="search" type="search" placeholder="Train number or station…" autocomplete="off" />
-    </label>
-    <button id="category-all" class="filter-all" type="button">Deselect all</button>
-    <div id="category-filters" class="filter-list" role="group" aria-label="Filter by category"></div>
-    <label class="switch-row">
-      <span>Delayed only</span>
-      <input id="delayed-only" type="checkbox" role="switch" />
-    </label>
-    <ul id="train-list" class="train-list"></ul>
-    <p id="empty" class="empty" hidden>No trains match these filters.</p>
+    <div class="search">
+      <label class="sr-only" for="search">Search trains or stations</label>
+      <input id="search" type="text" placeholder="Station or train number" autocomplete="off" spellcheck="false"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-suggestions" />
+      <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" hidden>×</button>
+      <ul id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Stations" hidden></ul>
+    </div>
+    <div id="category-filters" class="filter-chips" role="group" aria-label="Filter by train type"></div>
+    <div id="line-filters" class="filter-chips line-chips" role="group" aria-label="Filter by line" hidden></div>
   </div>
 
   <div id="control-stack" class="control-stack" role="toolbar" aria-label="Map controls">
@@ -120,27 +120,44 @@ app.innerHTML = `
       <span id="detail-number" class="detail-number"></span>
       <span class="live-dot" aria-hidden="true"></span>
       <span id="detail-occupancy" class="occ-badge" hidden></span>
+      <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
       <div class="detail-actions">
-        <button id="follow" class="button" type="button">Follow</button>
-        <button id="close-detail" class="button icon" type="button" aria-label="Close detail">×</button>
+        <button id="cab-button" class="button" type="button" title="Sit in the driver's cab"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M5 20 3.5 8.5Q3.3 5 7 4.5h10q3.7.5 3.5 4L19 20Z"/><path fill="currentColor" d="M6.2 7.5h11.6l-.5 5H6.7Z"/><circle cx="8" cy="16.5" r="1.2" fill="currentColor"/><circle cx="16" cy="16.5" r="1.2" fill="currentColor"/></svg>Cab view</button>
+        <button id="ride-button" class="button" type="button" title="Follow the train from outside, with ride progress and height"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" fill="currentColor"/><path fill="currentColor" d="m17 10.5 4.5-3v9l-4.5-3Z"/></svg>Ride along</button>
+        <button id="follow" class="button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5 19.5 21 12 16.8 4.5 21Z"/></svg><span>Follow</span></button>
       </div>
     </div>
     <div id="detail-dest" class="detail-dest">
-      <span class="detail-arrow" aria-hidden="true">→</span>
+      <svg class="detail-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5.5l6.5 6.5-6.5 6.5"/></svg>
       <span id="detail-headsign" class="detail-headsign"></span>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
+    <div id="detail-cars-row" class="detail-cars-row" hidden>
+      <button id="detail-cars" class="detail-cars" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="9" rx="2.5"/><path d="M5 10h3M10.5 10h3M16 10h3M6 19.5h12"/></svg>
+        <span class="detail-cars-text"><strong>Train details</strong><span id="detail-cars-summary"></span></span>
+        <span class="detail-cars-chevron" aria-hidden="true">›</span>
+      </button>
+    </div>
+    <ol id="detail-stops" class="stops"></ol>
+    <button id="detail-more" class="detail-more" type="button" hidden></button>
     <details id="detail-disturbances-wrap" class="detail-disturbances" hidden>
       <summary class="detail-disturbances-summary">⚠ May affect this train <span id="detail-disturbance-count"></span></summary>
       <div id="detail-disturbances" class="disturbance-list"></div>
       <p class="disturbance-meta">Matched by station names on the route; iRail does not link disturbances to trains.</p>
     </details>
-    <ol id="detail-stops" class="stops"></ol>
-    <button id="detail-more" class="detail-more" type="button" hidden></button>
     <p id="detail-note" class="detail-note"></p>
     <p id="detail-source" class="detail-source"></p>
   </aside>
   <aside id="station-board" class="detail station-board" hidden aria-live="polite"></aside>
+  <dialog id="cars-dialog" class="cars-dialog" aria-labelledby="cars-title">
+    <div class="cars-head">
+      <span id="cars-badge" class="line-badge"></span>
+      <h2 id="cars-title" class="cars-title"></h2>
+      <button id="cars-close" class="button icon" type="button" aria-label="Close train details">×</button>
+    </div>
+    <div id="cars-body"></div>
+  </dialog>
 
   <footer class="footer">
     <span class="footer-status"><span id="mode">connecting…</span> · <span id="freshness">…</span></span>
@@ -155,11 +172,10 @@ const countText = document.querySelector<HTMLSpanElement>('#count')!;
 const countToggle = document.querySelector<HTMLButtonElement>('#count-toggle')!;
 const filterPanel = document.querySelector<HTMLDivElement>('#filter-panel')!;
 const searchInput = document.querySelector<HTMLInputElement>('#search')!;
-const categoryAll = document.querySelector<HTMLButtonElement>('#category-all')!;
+const searchClear = document.querySelector<HTMLButtonElement>('#search-clear')!;
+const searchSuggestions = document.querySelector<HTMLUListElement>('#search-suggestions')!;
 const categoryFilters = document.querySelector<HTMLDivElement>('#category-filters')!;
-const delayedOnly = document.querySelector<HTMLInputElement>('#delayed-only')!;
-const trainList = document.querySelector<HTMLUListElement>('#train-list')!;
-const emptyNote = document.querySelector<HTMLParagraphElement>('#empty')!;
+const lineFilters = document.querySelector<HTMLDivElement>('#line-filters')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const detailBadge = document.querySelector<HTMLSpanElement>('#detail-badge')!;
 const detailNumber = document.querySelector<HTMLSpanElement>('#detail-number')!;
@@ -170,7 +186,12 @@ const detailOccupancy = document.querySelector<HTMLSpanElement>('#detail-occupan
 const detailMore = document.querySelector<HTMLButtonElement>('#detail-more')!;
 const detailNote = document.querySelector<HTMLParagraphElement>('#detail-note')!;
 const detailSource = document.querySelector<HTMLParagraphElement>('#detail-source')!;
+const detailCarsRow = document.querySelector<HTMLDivElement>('#detail-cars-row')!;
+const detailCarsSummary = document.querySelector<HTMLSpanElement>('#detail-cars-summary')!;
+const carsDialog = document.querySelector<HTMLDialogElement>('#cars-dialog')!;
 const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
+const cabButton = document.querySelector<HTMLButtonElement>('#cab-button')!;
+const rideButton = document.querySelector<HTMLButtonElement>('#ride-button')!;
 const closeDetailButton = document.querySelector<HTMLButtonElement>('#close-detail')!;
 const compass = document.querySelector<HTMLButtonElement>('#compass')!;
 const compassNeedle = document.querySelector<HTMLSpanElement>('#compass-needle')!;
@@ -243,15 +264,20 @@ let mapInstance: MapLibreMap | null = null;
 let socket: WebSocket | null = null;
 let stations: Station[] = [];
 let searchText = '';
-const categoryStates = new Map<string, boolean>();
+/** Picked train-type chips; empty means "All". */
+const groupFilter = new Set<string>();
+/** Picked lines (S1, S32…); a type with none picked shows all its lines. */
+const lineFilter = new Set<string>();
+let suggestionIndex = 0;
 let delayedFilter = false;
 let detailId: string | null = null;
 let detailRequest = 0;
 let lastDetail: TrainDetail | null = null;
 let stopsExpanded = false;
 let followId: string | null = null;
+let cab: CabView | null = null;
+let ride: RideView | null = null;
 let knownCategories = '';
-let lastListHtml = '';
 let buildingsEnabled = true;
 let ormEnabled = false;
 let basemapLabels = false;
@@ -347,15 +373,29 @@ function goToStation(id: string, minZoom = 14): void {
   });
 }
 
-const MAX_STATION_RESULTS = 5;
+const MAX_RESULTS = 6; // per kind, so the dropdown shows both stations and trains
 
 function stationMatches(): Station[] {
   const query = searchText.trim().toLowerCase();
-  if (query.length < 2) return [];
+  if (!query) return [];
   return stations
     .filter((station) => station.name.toLowerCase().includes(query))
     .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)) || a.name.localeCompare(b.name))
-    .slice(0, MAX_STATION_RESULTS);
+    .slice(0, MAX_RESULTS);
+}
+
+/** Trains by number, spaces ignored: "2412", "ic2412" and "IC 2412" all find IC 2412. */
+function trainMatches(): TrainView[] {
+  const query = searchText.replace(/\s+/g, '').toLowerCase();
+  if (!query || !live) return [];
+  const key = (train: TrainView): string => train.label.replace(/\s+/g, '').toLowerCase();
+  const number = (train: TrainView): string => train.label.split(/\s+/).pop()!.toLowerCase();
+  return live
+    .list()
+    .filter((train) => key(train).includes(query))
+    .sort((a, b) => Number(!number(a).startsWith(query) && !key(a).startsWith(query)) - Number(!number(b).startsWith(query) && !key(b).startsWith(query)) ||
+      a.label.localeCompare(b.label, undefined, { numeric: true }))
+    .slice(0, MAX_RESULTS);
 }
 
 function delayText(seconds: number): string {
@@ -370,84 +410,115 @@ function delayClass(seconds: number): string {
 }
 
 function matches(train: TrainView): boolean {
-  // Only explicitly unchecked categories hide trains, so "deselect all" really shows none.
-  if (categoryStates.get(train.category) === false) return false;
-  if (delayedFilter && train.delaySec < 60) return false;
-  const query = searchText.trim().toLowerCase();
-  if (!query) return true;
-  const haystack = [train.id, train.label, train.headsign, stationName(train.atStopId), stationName(train.nextStopId)];
-  return haystack.some((value) => value.toLowerCase().includes(query));
+  const group = trainGroup(train.category);
+  if (groupFilter.size > 0 && !groupFilter.has(group)) return false;
+  // Picked lines only narrow their own type: S1 + IC still shows every IC train.
+  if (!lineFilter.has(train.category)) {
+    for (const line of lineFilter) if (trainGroup(line) === group) return false;
+  }
+  return !delayedFilter || train.delaySec >= 60;
 }
 
 function applyFilter(): void {
   if (!live) return;
   live.filter = matches;
-  renderList();
+  live.redraw();
 }
 
-function renderCategoryFilters(categories: string[]): void {
-  const counts = new Map<string, number>();
-  for (const train of live?.list() ?? []) counts.set(train.category, (counts.get(train.category) ?? 0) + 1);
-  categoryFilters.innerHTML = categories
-    .map((category) => {
-      const enabled = categoryStates.get(category) ?? true;
-      return `<label class="filter-row">
-        <span class="filter-dot" style="background:${categoryColor(category)}"></span>
-        <span class="filter-name">${category}</span>
-        <span class="filter-count">${counts.get(category) ?? 0}</span>
-        <input type="checkbox" data-category="${category}" ${enabled ? 'checked' : ''} />
-      </label>`;
+/** Filter chips in display order, with the outline colour; iRail's ~40 categories fold into these. */
+const TRAIN_GROUPS: Array<[group: string, color: string]> = [
+  ['IC', lineHex('IC', 'IC')],
+  ['L', lineHex('L', 'L')],
+  ['P', lineHex('P', 'P')],
+  ['S', lineHex('S1', 'S1')],
+  ['International', '#c0392b'],
+  ['Other', '#8a9099'],
+];
+const INTERNATIONAL = new Set(['EC', 'ICE', 'EUR', 'EST', 'TGV', 'THA', 'IZY', 'NJ', 'EN', 'ECD']);
+
+function trainGroup(category: string): string {
+  if (category === 'IC' || category === 'L' || category === 'P') return category;
+  if (/^S\d*$/.test(category)) return 'S';
+  return INTERNATIONAL.has(category) ? 'International' : 'Other';
+}
+
+const DELAYED = 'Delayed';
+
+const chip = (attr: string, value: string, label: string, color: string, pressed: boolean): string =>
+  `<button class="chip" type="button" ${attr}="${value}" aria-pressed="${pressed}" style="--chip:${color}">${label}</button>`;
+
+/**
+ * "All", a chip per group that has trains right now, and "Delayed". Delayed combines with the
+ * types (delayed IC trains); "All" clears everything. A picked type with several lines (S1, S2…)
+ * gets a second row to narrow it to some of them.
+ */
+function renderCategoryFilters(categories: Set<string>): void {
+  const groups = new Set([...categories].map(trainGroup));
+  categoryFilters.innerHTML =
+    chip('data-group', '', 'All', 'var(--text)', groupFilter.size === 0 && !delayedFilter) +
+    TRAIN_GROUPS.filter(([group]) => groups.has(group))
+      .map(([group, color]) => chip('data-group', group, group, color, groupFilter.has(group)))
+      .join('') +
+    chip('data-group', DELAYED, DELAYED, 'var(--warn)', delayedFilter);
+
+  const sorted = [...categories].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  lineFilters.innerHTML = TRAIN_GROUPS.filter(([group]) => groupFilter.has(group))
+    .map(([group]) => {
+      const lines = sorted.filter((category) => trainGroup(category) === group);
+      if (lines.length < 2) return '';
+      const none = !lines.some((line) => lineFilter.has(line));
+      return (
+        chip('data-all-lines', group, `All ${group}`, 'var(--text)', none) +
+        lines
+          .map((line) => {
+            const dark = readableText(lineRgb({ category: line, label: line }))[0] < 128;
+            return chip('data-line', line, line, lineHex(line, line), lineFilter.has(line)).replace(
+              'style="',
+              `style="--chip-text:${dark ? '#181818' : '#fff'};`,
+            );
+          })
+          .join('')
+      );
     })
     .join('');
-  updateCategoryAll();
+  lineFilters.hidden = !lineFilters.innerHTML;
 }
 
-function updateCategoryAll(): void {
-  const anyOn = [...categoryStates.values()].some(Boolean);
-  categoryAll.textContent = anyOn ? 'Deselect all' : 'Select all';
-}
+const liveCategories = (): Set<string> => new Set((live?.list() ?? []).map((train) => train.category));
 
-function categoryColor(category: string): string {
-  const palette: Record<string, string> = {
-    IC: '#1f4e9c', S: '#2e8b57', P: '#e67e22', L: '#6b7a8f', T: '#3d6b8e',
-  };
-  return palette[category] ?? '#365f9c';
-}
-
-function renderList(): void {
-  if (!live) return;
-  const trains = live.list().sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  const visible = trains.filter(matches);
-  const stationHits = stationMatches();
-  const stationHtml = stationHits
-    .map(
-      (station) => `<li>
-      <button class="train station-result" type="button" data-station="${escapeHtml(station.id)}">
-        <span class="station-result-icon" aria-hidden="true"></span>
-        <span class="train-head">${escapeHtml(station.name)}</span>
-        <span class="delay muted">station</span>
-      </button>
-    </li>`,
-    )
+function renderSuggestions(): void {
+  const focused = document.activeElement === searchInput;
+  const stationHits = (focused ? stationMatches() : []).map(
+    (station) => `data-station="${escapeHtml(station.id)}">
+      <span class="station-result-icon" aria-hidden="true"></span>${escapeHtml(station.name)}`,
+  );
+  const trainHits = (focused ? trainMatches() : []).map(
+    (train) => `data-train="${escapeHtml(train.id)}">
+      <span class="suggestion-badge" style="background:${lineHex(train.category, train.label)}">${escapeHtml(train.label)}</span>
+      <span class="suggestion-head">${train.cancelled ? '<b>Cancelled</b> · ' : ''}${escapeHtml(train.headsign || stationName(train.nextStopId))}</span>
+      ${train.cancelled ? '' : `<span class="delay ${delayClass(train.delaySec)}">${delayText(train.delaySec)}</span>`}`,
+  );
+  // A number is most likely a train; anything else a station.
+  const hits = /\d/.test(searchText) ? [...trainHits, ...stationHits] : [...stationHits, ...trainHits];
+  suggestionIndex = Math.min(suggestionIndex, Math.max(hits.length - 1, 0));
+  searchSuggestions.innerHTML = hits
+    .map((hit, i) => `<li id="suggestion-${i}" role="option" aria-selected="${i === suggestionIndex}" ${hit}</li>`)
     .join('');
-  const html = stationHtml + visible
-    .map(
-      (train) => `<li>
-      <button class="train${train.id === detailId ? ' is-selected' : ''}" type="button" data-id="${train.id}">
-        <span class="train-label">${train.label}</span>
-        <span class="train-head">${train.headsign || stationName(train.nextStopId)}</span>
-        <span class="delay ${train.cancelled ? 'muted' : delayClass(train.delaySec)}">${
-          train.cancelled ? 'cancelled' : delayText(train.delaySec)
-        }</span>
-      </button>
-    </li>`,
-    )
-    .join('');
-  if (html !== lastListHtml) {
-    trainList.innerHTML = html;
-    lastListHtml = html;
-  }
-  emptyNote.hidden = visible.length + stationHits.length > 0;
+  searchSuggestions.hidden = hits.length === 0;
+  searchInput.setAttribute('aria-expanded', String(hits.length > 0));
+  if (hits.length) searchInput.setAttribute('aria-activedescendant', `suggestion-${suggestionIndex}`);
+  else searchInput.removeAttribute('aria-activedescendant');
+}
+
+function pickSuggestion(option: HTMLElement): void {
+  searchInput.value = '';
+  searchText = '';
+  searchClear.hidden = true;
+  renderSuggestions();
+  if (option.dataset.station) goToStation(option.dataset.station);
+  else if (option.dataset.train) selectTrain(option.dataset.train);
+  filterPanel.hidden = true;
+  countToggle.setAttribute('aria-expanded', 'false');
 }
 
 /** Shared links: ?train=<trip id> or ?station=<station id> reopens what was selected. */
@@ -458,6 +529,9 @@ const SHARED_LINK_ZOOM = 15; // close enough to see the cars or the station's tr
 let resolveMapReady: () => void = () => {};
 /** Camera moves before the map's first load get lost, so shared links wait for it. */
 const mapReady = new Promise<void>((resolve) => (resolveMapReady = resolve));
+
+/** The tab title from index.html; an open train is put in front of it. */
+const SITE_TITLE = document.title;
 
 function setShareParam(key: 'train' | 'station', id: string | null): void {
   const url = new URL(location.href);
@@ -476,17 +550,21 @@ function selectTrain(id: string | null, fly = true): void {
   if (live) live.selectedId = id;
   document.body.classList.toggle('detail-open', id !== null);
   updateMapPadding();
+  if (carsDialog.open && lastDetail?.id !== id) carsDialog.close();
   if (!id) {
+    document.title = SITE_TITLE;
+    cab?.exit();
+    ride?.exit();
     detail.hidden = true;
     lastDetail = null;
     stopsExpanded = false;
     setFollowing(null);
-    updateListSelection();
     return;
   }
   stationLayer?.close(); // the detail takes the departure board's place
   perf.clickStart();
   const train = live?.get(id);
+  document.title = train ? `Train ${train.label} · ${SITE_TITLE}` : SITE_TITLE;
   if (!train) {
     detail.hidden = true;
     return;
@@ -501,6 +579,7 @@ function selectTrain(id: string | null, fly = true): void {
     // Collapsed by default so the stop times stay in view.
     detailDisturbancesWrap.open = false;
     detailSource.textContent = '';
+    detailCarsRow.hidden = true;
     detailStops.innerHTML = '<li class="stop-loading">Loading stop times…</li>';
     detailMore.hidden = true;
   }
@@ -515,20 +594,12 @@ function selectTrain(id: string | null, fly = true): void {
     renderDetailFooter(cached);
     perf.clickStep('detail-stops', 'click-stops');
   }
-  updateListSelection();
   void loadDetail(id, false);
   void live?.selectedTrip(id).then((trip) => {
     if (!trip || detailId !== id) return;
     perf.clickStep('trip-geometry', 'click-geometry');
   });
   if (fly) live?.flyTo(id);
-}
-
-/** Selection only toggles a class; it must not rebuild the list of every train. */
-function updateListSelection(): void {
-  for (const button of trainList.querySelectorAll<HTMLButtonElement>('button[data-id]')) {
-    button.classList.toggle('is-selected', button.dataset.id === detailId);
-  }
 }
 
 /** Map padding that keeps the focus clear of the side card (desktop) or bottom sheet (phones). */
@@ -541,6 +612,8 @@ function mapPadding(panelOpen: boolean): { bottom: number; right: number } {
 }
 
 function updateMapPadding(): void {
+  // The cab and ride cameras set their own padding; the side card is hidden then.
+  if (cab?.trainId || ride?.trainId) return;
   mapInstance?.setPadding(mapPadding(detailId !== null));
 }
 
@@ -591,6 +664,7 @@ function renderDetailBase(train: TrainView): void {
 
   detailBadge.textContent = badge;
   detailBadge.style.background = lineHex(train.category, train.label);
+  detailStops.style.setProperty('--train', lineHex(train.category, train.label));
   detailNumber.textContent = number;
   detailHeadsign.textContent = destination;
   detail.classList.toggle('is-delayed', train.delaySec >= 60);
@@ -720,10 +794,10 @@ function renderDetailFooter(train: TrainDetail): void {
   detailDisturbanceCount.textContent = `(${matched.length})`;
   renderDisturbances(detailDisturbances, matched);
   const composition = train.composition;
+  // Only iRail's real composition has carriages; estimates have none.
+  detailCarsRow.hidden = !composition?.cars?.length;
+  if (composition?.cars?.length) detailCarsSummary.textContent = carsSummary(composition);
   const notes: string[] = [];
-  if (composition?.source === 'estimated') {
-    notes.push('The composition is a placeholder estimate until iRail returns the real units.');
-  }
   if (train.segment?.approximate) {
     notes.push('The route on the map is an approximate straight line between these stations.');
   }
@@ -736,13 +810,51 @@ function renderDetailFooter(train: TrainDetail): void {
 
 function setFollowing(id: string | null): void {
   followId = id;
-  followButton.textContent = id ? 'Following' : 'Follow';
+  followButton.querySelector('span')!.textContent = id ? 'Following' : 'Follow';
   followButton.setAttribute('aria-pressed', String(id !== null));
+}
+
+/** The cab display's data: the live train plus the next stop's time from the stop list. */
+function cabInfo(id: string): CabInfo | null {
+  const train = live?.get(id);
+  if (!train || train.cancelled) return null;
+  const detail = lastDetail?.id === id ? lastDetail : null;
+  const stop = detail?.stops.find((s) => s.stopId === train.nextStopId);
+  return {
+    ...lineParts(train),
+    color: lineHex(train.category, train.label),
+    destination: train.headsign || detail?.stops.at(-1)?.name || '',
+    nextStop: stationName(train.nextStopId),
+    nextTime: stop && detail ? epochToLocalTime(serviceSecondsToEpoch(detail.serviceDate, stop.predArrSec)) : '',
+    delaySec: train.delaySec,
+    atStation: train.state === 'AT_STATION',
+  };
+}
+
+async function enterCab(): Promise<void> {
+  const id = detailId;
+  if (!id || !live || !mapInstance) return;
+  const { CabView } = await import('./cab.js');
+  cab ??= new CabView(mapInstance, live, cabInfo, updateMapPadding);
+  setFollowing(null);
+  ride?.exit();
+  cab.enter(id);
+}
+
+async function enterRide(): Promise<void> {
+  const id = detailId;
+  if (!id || !live || !mapInstance) return;
+  const { RideView } = await import('./ride.js');
+  ride ??= new RideView(mapInstance, live, cabInfo, config?.terrainTilesUrl ?? '', updateMapPadding);
+  setFollowing(null);
+  cab?.exit();
+  ride.enter(id);
 }
 
 function followLoop(): void {
   requestAnimationFrame(followLoop);
-  if (!followId || !live || !mapInstance) return;
+  // setCenter cancels a running easeTo (2D/3D switch, zoom buttons); catch up once it's done.
+  if (!followId || !live || !mapInstance || mapInstance.isMoving()) return;
   const position = live.latest.get(followId);
   if (position) mapInstance.setCenter([position.lon, position.lat]);
 }
@@ -916,7 +1028,6 @@ async function boot(): Promise<void> {
     stations = result;
     for (const station of stations) live!.stations.set(station.id, station);
     stationLayer?.attach(stations);
-    renderList();
     if (pendingStation) {
       const id = pendingStation;
       pendingStation = null;
@@ -978,23 +1089,14 @@ async function boot(): Promise<void> {
   dimensionButton.addEventListener('click', () => setPitchMode(pitchMode() === '3d' ? '2d' : '3d'));
   darkButton.addEventListener('click', () => {
     if (!mapOptions) return;
-    const options = mapOptions;
-    const swap = (): Promise<void> => {
-      const next = !options.dark;
-      options.dark = next;
-      options.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
-      darkButton.setAttribute('aria-pressed', String(next));
-      document.body.classList.toggle('dark', next);
-      localStorage.setItem('belgiantrain.dark', String(next));
-      setDarkMode(map, options, next);
-      // Hold the crossfade until the new style has drawn, but never freeze the page long.
-      return new Promise((resolve) => {
-        map.once('idle', () => resolve());
-        window.setTimeout(resolve, 1500);
-      });
-    };
-    if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
-    else void swap();
+    // The UI flips on this click and the map recolours on its next frame; nothing waits on the map.
+    const next = !mapOptions.dark;
+    mapOptions.dark = next;
+    mapOptions.outsideColor = next ? darkPalette.outsideFade : lightPalette.outsideFade;
+    darkButton.setAttribute('aria-pressed', String(next));
+    document.body.classList.toggle('dark', next);
+    localStorage.setItem('belgiantrain.dark', String(next));
+    void setDarkMode(map, mapOptions, next);
   });
   layersButton.addEventListener('click', () => {
     const open = layersMenu.hidden;
@@ -1038,33 +1140,64 @@ async function boot(): Promise<void> {
 
   searchInput.addEventListener('input', () => {
     searchText = searchInput.value;
+    searchClear.hidden = !searchText;
+    suggestionIndex = 0;
+    renderSuggestions();
+  });
+  searchInput.addEventListener('focus', renderSuggestions);
+  searchInput.addEventListener('blur', () => {
+    searchSuggestions.hidden = true;
+    searchInput.setAttribute('aria-expanded', 'false');
+  });
+  searchInput.addEventListener('keydown', (event) => {
+    const count = searchSuggestions.hidden ? 0 : searchSuggestions.children.length;
+    if (event.key === 'Escape' && count) {
+      event.stopPropagation();
+      searchSuggestions.hidden = true;
+    } else if (event.key === 'Enter' && count) {
+      pickSuggestion(searchSuggestions.children[suggestionIndex] as HTMLElement);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && count) {
+      event.preventDefault();
+      suggestionIndex = (suggestionIndex + (event.key === 'ArrowDown' ? 1 : count - 1)) % count;
+      renderSuggestions();
+    }
+  });
+  // mousedown keeps the focus in the input, so the list isn't closed by blur before the click.
+  searchSuggestions.addEventListener('mousedown', (event) => event.preventDefault());
+  searchSuggestions.addEventListener('click', (event) => {
+    const option = (event.target as HTMLElement).closest<HTMLElement>('[role="option"]');
+    if (option) pickSuggestion(option);
+  });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input'));
+    searchInput.focus();
+  });
+  categoryFilters.addEventListener('click', (event) => {
+    const group = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-group]')?.dataset.group;
+    if (group === undefined) return;
+    if (!group) {
+      groupFilter.clear();
+      lineFilter.clear();
+      delayedFilter = false;
+    } else if (group === DELAYED) delayedFilter = !delayedFilter;
+    else if (!groupFilter.delete(group)) groupFilter.add(group);
+    else for (const line of lineFilter) if (trainGroup(line) === group) lineFilter.delete(line);
+    renderCategoryFilters(liveCategories());
     applyFilter();
   });
-  delayedOnly.addEventListener('change', () => {
-    delayedFilter = delayedOnly.checked;
+  lineFilters.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    const { line, allLines } = button?.dataset ?? {};
+    if (line) {
+      if (!lineFilter.delete(line)) lineFilter.add(line);
+    } else if (allLines) {
+      for (const l of lineFilter) if (trainGroup(l) === allLines) lineFilter.delete(l);
+    } else return;
+    const scroll = lineFilters.scrollLeft; // re-rendering must not jump the row back to S1
+    renderCategoryFilters(liveCategories());
+    lineFilters.scrollLeft = scroll;
     applyFilter();
-  });
-  categoryFilters.addEventListener('change', (event) => {
-    const input = event.target as HTMLInputElement;
-    if (!input.dataset.category) return;
-    categoryStates.set(input.dataset.category, input.checked);
-    updateCategoryAll();
-    applyFilter();
-  });
-  categoryAll.addEventListener('click', () => {
-    const on = ![...categoryStates.values()].some(Boolean);
-    for (const category of categoryStates.keys()) categoryStates.set(category, on);
-    for (const input of categoryFilters.querySelectorAll<HTMLInputElement>('input[data-category]')) input.checked = on;
-    updateCategoryAll();
-    applyFilter();
-  });
-  trainList.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-id], button[data-station]');
-    if (button?.dataset.station) goToStation(button.dataset.station);
-    else if (button?.dataset.id) selectTrain(button.dataset.id);
-    else return;
-    filterPanel.hidden = true;
-    countToggle.setAttribute('aria-expanded', 'false');
   });
   detailStops.addEventListener('click', (event) => {
     const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-stop]')?.dataset.stop;
@@ -1072,6 +1205,25 @@ async function boot(): Promise<void> {
   });
   followButton.addEventListener('click', () => setFollowing(followId ? null : detailId));
   closeDetailButton.addEventListener('click', () => selectTrain(null));
+  document.querySelector('#detail-cars')!.addEventListener('click', () => {
+    const composition = lastDetail?.composition;
+    if (!lastDetail || !composition?.cars?.length) return;
+    const { badge, number } = lineParts(lastDetail);
+    const badgeEl = document.querySelector<HTMLSpanElement>('#cars-badge')!;
+    badgeEl.textContent = badge;
+    badgeEl.style.background = lineHex(lastDetail.category, lastDetail.label);
+    carsDialog.style.setProperty('--train', lineHex(lastDetail.category, lastDetail.label));
+    document.querySelector('#cars-title')!.textContent = `${number} → ${detailHeadsign.textContent ?? ''}`;
+    document.querySelector('#cars-body')!.innerHTML = renderCars(composition);
+    carsDialog.showModal();
+  });
+  document.querySelector('#cars-close')!.addEventListener('click', () => carsDialog.close());
+  // A click on the backdrop lands on the dialog element itself.
+  carsDialog.addEventListener('click', (event) => {
+    if (event.target === carsDialog) carsDialog.close();
+  });
+  cabButton.addEventListener('click', () => void enterCab());
+  rideButton.addEventListener('click', () => void enterRide());
   detailMore.addEventListener('click', () => {
     if (!lastDetail) return;
     if (stopsExpanded) {
@@ -1088,7 +1240,6 @@ async function boot(): Promise<void> {
     if (!live) return;
     const count = live.visibleCount;
     countText.textContent = `${count} train${count === 1 ? '' : 's'} running`;
-    renderList();
     if (!debugOverlay.hidden) {
       const stats = live.stats;
       debugOverlay.textContent = `${stats.fps} fps · L0 ${stats.l0} · L1 ${stats.l1} · L2 ${stats.l2} · cars ${stats.cars}`;
@@ -1192,13 +1343,13 @@ function connect(liveTrains: LiveTrains): void {
     if (message.type === 'diff' && detailId && message.remove.includes(detailId)) {
       selectTrain(null);
     }
-    renderList();
-    const categories = [...new Set(liveTrains.list().map((train) => train.category))].sort();
-    const key = categories.join(',');
+    const categories = new Set(liveTrains.list().map((train) => train.category));
+    const key = [...categories].sort().join(',');
     if (key !== knownCategories) {
       knownCategories = key;
-      for (const category of categories) if (!categoryStates.has(category)) categoryStates.set(category, true);
+      const scroll = lineFilters.scrollLeft;
       renderCategoryFilters(categories);
+      lineFilters.scrollLeft = scroll;
     }
   };
   socket.onclose = () => {

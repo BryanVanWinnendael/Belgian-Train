@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,49 @@ type CompositionSummary struct {
 	TotalLengthM float64   `json:"totalLengthM"`
 	Materials    []string  `json:"materials,omitempty"`
 	Segments     int       `json:"segments,omitempty"`
+	// FirstClass lists the units with first-class seats, for the yellow band on the 3D cars.
+	FirstClass []int `json:"firstClass,omitempty"`
+	// Cars is only sent with train detail; the live feed drops it (see withoutCars).
+	Cars []Car `json:"cars,omitempty"`
+	lite *CompositionSummary // the same summary without Cars, built once by withLite
+}
+
+// Car is one unit's seats and facilities as iRail reports them.
+type Car struct {
+	Material   string `json:"material,omitempty"` // e.g. M7BDXH
+	First      int    `json:"first"`              // first-class seats
+	Second     int    `json:"second"`             // second-class seats
+	Toilet     bool   `json:"toilet,omitempty"`
+	Airco      bool   `json:"airco,omitempty"`
+	Bike       bool   `json:"bike,omitempty"`
+	Wheelchair bool   `json:"wheelchair,omitempty"`
+	Outlets    bool   `json:"outlets,omitempty"`
+}
+
+// withLite fills FirstClass and prepares the copy without Cars once, before the summary is
+// shared. The live feed's dictionary keys compositions by pointer, so a fresh copy per tick
+// would grow it forever.
+func (s *CompositionSummary) withLite() *CompositionSummary {
+	if s != nil && s.Cars != nil {
+		s.FirstClass = nil
+		for i, car := range s.Cars {
+			if car.First > 0 {
+				s.FirstClass = append(s.FirstClass, i)
+			}
+		}
+		lite := *s
+		lite.Cars, lite.lite = nil, nil
+		s.lite = &lite
+	}
+	return s
+}
+
+// withoutCars keeps the live feed small: facilities only matter once a train is opened.
+func (s *CompositionSummary) withoutCars() *CompositionSummary {
+	if s == nil || s.lite == nil {
+		return s
+	}
+	return s.lite
 }
 
 func endCabKinds(count int) []string {
@@ -42,6 +84,7 @@ func endCabKinds(count int) []string {
 type compositionUnit struct {
 	lengthM             float64
 	parentType, subType string
+	car                 Car
 }
 
 type parsedComposition struct {
@@ -72,7 +115,6 @@ var (
 	multipleUnitRe = regexp.MustCompile(`^(AM|AR|MR)`)
 	trainIDRe      = regexp.MustCompile(`^[A-Z]{1,4}\d{1,6}$`)
 	whitespaceRe   = regexp.MustCompile(`\s+`)
-	maxAgeRe       = regexp.MustCompile(`max-age=(\d+)`)
 )
 
 func isLoco(u compositionUnit) bool         { return locoRe.MatchString(u.parentType) }
@@ -181,10 +223,18 @@ func parseComposition(payload any, defaultUnitLengthM float64) *parsedCompositio
 	for _, u := range list(record(comp["units"])["unit"]) {
 		material := record(u["materialType"])
 		parent := compText(material["parent_type"])
+		flag := func(key string) bool { return compText(u[key]) == "1" }
 		units = append(units, compositionUnit{
 			lengthM:    unitLength(num(u["lengthInMeter"], math.NaN()), parent, defaultUnitLengthM),
 			parentType: parent,
 			subType:    compText(material["sub_type"]),
+			car: Car{
+				Material: compText(u["materialSubTypeName"]),
+				First:    int(num(u["seatsFirstClass"], 0) + num(u["seatsCoupeFirstClass"], 0)),
+				Second:   int(num(u["seatsSecondClass"], 0) + num(u["seatsCoupeSecondClass"], 0)),
+				Toilet:   flag("hasToilets"), Airco: flag("hasAirco"), Bike: flag("hasBikeSection"),
+				Wheelchair: flag("hasPrmSection"), Outlets: flag("hasFirstClassOutlets") || flag("hasSecondClassOutlets"),
+			},
 		})
 	}
 	if len(units) == 0 {
@@ -210,10 +260,12 @@ func irailTrainID(label string) string {
 
 func toSummary(p *parsedComposition) *CompositionSummary {
 	units := make([]float64, len(p.units))
+	cars := make([]Car, len(p.units))
 	materials := []string{}
 	seen := map[string]bool{}
 	for i, u := range p.units {
 		units[i] = u.lengthM
+		cars[i] = u.car
 		if u.parentType != "" && !seen[u.parentType] {
 			seen[u.parentType] = true
 			materials = append(materials, u.parentType)
@@ -223,8 +275,9 @@ func toSummary(p *parsedComposition) *CompositionSummary {
 	if source == "" {
 		source = "irail"
 	}
-	return &CompositionSummary{Units: units, Kinds: unitKinds(p.units), Source: source, CarCount: len(units),
-		TotalLengthM: jsRound(p.totalLengthM*10) / 10, Materials: materials, Segments: p.segments}
+	s := &CompositionSummary{Units: units, Kinds: unitKinds(p.units), Source: source, CarCount: len(units),
+		TotalLengthM: jsRound(p.totalLengthM*10) / 10, Materials: materials, Segments: p.segments, Cars: cars}
+	return s.withLite()
 }
 
 type compCacheEntry struct {
@@ -484,17 +537,8 @@ func (c *CompositionService) fetchInto(item *compQueueItem) error {
 		c.set(&compCacheEntry{Key: item.key, ExpiresAt: now + c.cfg.CompositionNegativeTTLMin*60_000, Negative: true})
 		return nil
 	}
-	ttlMin := c.cfg.CompositionTTLBeforeMin
-	if now >= item.depMs {
-		ttlMin = c.cfg.CompositionTTLRunningMin
-	}
-	ttlMs := ttlMin * 60_000
-	if m := maxAgeRe.FindStringSubmatch(res.cacheControl); m != nil {
-		if secs, err := strconv.ParseFloat(m[1], 64); err == nil {
-			ttlMs = math.Max(ttlMs, secs*1000)
-		}
-	}
-	c.set(&compCacheEntry{Key: item.key, ExpiresAt: now + ttlMs, Summary: toSummary(parsed)})
+	// A train keeps its composition for the whole ride: fetch it once per service day.
+	c.set(&compCacheEntry{Key: item.key, ExpiresAt: serviceDayEndMs(item.serviceDate), Summary: toSummary(parsed)})
 	if parsed.segments > 1 {
 		c.log("composition %s: %d segments (using the first)", item.id, parsed.segments)
 	}
@@ -518,11 +562,26 @@ func (c *CompositionService) restore() {
 	if readJSON(c.cacheFile, &rows) != nil {
 		return
 	}
+	now := c.clock()
 	for _, row := range rows {
-		// Entries cached before unit kinds existed may carry 0 m lengths; refetch those.
-		if row == nil || row.Key == "" || (row.Summary != nil && row.Summary.Kinds == nil) {
+		// Entries cached before unit kinds (0 m lengths) or carriage facilities existed: refetch those.
+		if row == nil || row.Key == "" || (row.Summary != nil && (row.Summary.Kinds == nil || row.Summary.Cars == nil)) {
 			continue
 		}
+		if !row.Negative {
+			// Older files used short TTLs; a fetched composition is good for its whole day.
+			_, date, _ := strings.Cut(row.Key, "|")
+			row.ExpiresAt = serviceDayEndMs(date)
+		}
+		if row.ExpiresAt <= now {
+			continue // past service days: drop so the file doesn't grow forever
+		}
+		row.Summary.withLite()
 		c.set(row)
 	}
+}
+
+// serviceDayEndMs is when a service date's last trains are done: 30 h after its midnight.
+func serviceDayEndMs(serviceDate string) float64 {
+	return (serviceDateBase(serviceDate) + 30*3600) * 1000
 }

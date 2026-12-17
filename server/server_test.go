@@ -68,6 +68,33 @@ func TestServiceDateBaseAcrossDST(t *testing.T) {
 	}
 }
 
+func TestCompositionKeptForServiceDay(t *testing.T) {
+	// Rows from the old short-TTL cache: today's must come back valid, yesterday's must be dropped.
+	now := float64(time.Date(2026, 12, 14, 23, 30, 0, 0, brussels).UnixMilli())
+	summary := &CompositionSummary{Source: "Atlas", Kinds: []string{"loco"}, Cars: []Car{{}}}
+	file := filepath.Join(t.TempDir(), "cache.json")
+	rows := []*compCacheEntry{
+		{Key: "IC1|2026-12-14", ExpiresAt: now - 3_600_000, Summary: summary},
+		{Key: "IC1|2026-12-12", ExpiresAt: now - 3_600_000, Summary: summary},
+	}
+	data, _ := json.Marshal(rows)
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &CompositionService{cacheFile: file, clock: func() float64 { return now }, cache: map[string]*compCacheEntry{}}
+	c.restore()
+	if e := c.cache["IC1|2026-12-14"]; e == nil || e.ExpiresAt <= now {
+		t.Fatalf("today's composition expired: %+v", e)
+	}
+	if c.cache["IC1|2026-12-12"] != nil {
+		t.Fatal("a past service day was kept")
+	}
+	// Valid until 06:00 the next morning, so trains running past midnight keep it.
+	if end := serviceDayEndMs("2026-12-14"); end != float64(time.Date(2026, 12, 15, 6, 0, 0, 0, brussels).UnixMilli()) {
+		t.Fatalf("service day end %v", end)
+	}
+}
+
 func TestIrailTrainIDAndUnitKinds(t *testing.T) {
 	for in, want := range map[string]string{"IC 3033": "IC3033", "BE.NMBS.S12345": "S12345", "IC-3033": "", "": ""} {
 		if got := irailTrainID(in); got != want {
@@ -83,6 +110,34 @@ func TestIrailTrainIDAndUnitKinds(t *testing.T) {
 	hauled := []compositionUnit{{parentType: "HLE18"}, {parentType: "M6", subType: "B"}, {parentType: "M6", subType: "BXCT"}}
 	if got := unitKinds(hauled); !reflect.DeepEqual(got, []string{"loco", "coach", "cabRear"}) {
 		t.Errorf("hauled unitKinds = %v", got)
+	}
+}
+
+// Seats and facilities per car, from iRail's all-string unit fields; the live feed drops them.
+func TestCompositionCars(t *testing.T) {
+	unit := func(sub, first, second, wc, bike string) map[string]any {
+		return map[string]any{"materialType": map[string]any{"parent_type": "M7", "sub_type": sub}, "materialSubTypeName": "M7" + sub,
+			"seatsFirstClass": first, "seatsSecondClass": second, "seatsCoupeSecondClass": "2", "hasToilets": wc, "hasAirco": "1",
+			"hasBikeSection": bike, "hasPrmSection": bike, "hasSecondClassOutlets": "1", "lengthInMeter": "27"}
+	}
+	payload := map[string]any{"composition": map[string]any{"segments": map[string]any{"segment": map[string]any{
+		"composition": map[string]any{"source": "IDA", "units": map[string]any{"unit": []any{unit("BDXH", "0", "100", "0", "1"), unit("ABUH", "58", "74", "1", "0")}}},
+	}}}}
+	s := toSummary(parseComposition(payload, 26))
+	want := []Car{
+		{Material: "M7BDXH", Second: 102, Airco: true, Bike: true, Wheelchair: true, Outlets: true},
+		{Material: "M7ABUH", First: 58, Second: 76, Toilet: true, Airco: true, Outlets: true},
+	}
+	if !reflect.DeepEqual(s.Cars, want) {
+		t.Errorf("cars = %+v", s.Cars)
+	}
+	lite := s.withoutCars()
+	if lite.Cars != nil || lite.CarCount != 2 || s.Cars == nil || !reflect.DeepEqual(lite.FirstClass, []int{1}) {
+		t.Errorf("withoutCars = %+v, original cars %v", lite, s.Cars)
+	}
+	// One shared copy: the WebSocket dictionary keys compositions by pointer.
+	if s.withoutCars() != lite {
+		t.Error("withoutCars made a new copy")
 	}
 }
 
@@ -408,6 +463,10 @@ func TestFixtureServer(t *testing.T) {
 	var detail map[string]any
 	if getJSON("/api/trains/"+tripID+"?window=1", &detail) != 200 || detail["stops"] == nil || detail["stopOffset"] == nil {
 		t.Fatalf("detail: %v", detail)
+	}
+	// The card refreshes from this every 5 s; a missing composition made it flash "loading composition…".
+	if detail["composition"] == nil {
+		t.Fatal("detail without composition")
 	}
 	// The fixture serves an occupancy forecast for every stop.
 	if stops, _ := detail["stops"].([]any); len(stops) == 0 || stops[0].(map[string]any)["occupancy"] == nil {

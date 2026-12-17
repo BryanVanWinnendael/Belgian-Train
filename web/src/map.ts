@@ -1,6 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as maplibregl from 'maplibre-gl';
-import { Map as MapLibreMap, AttributionControl } from 'maplibre-gl';
+import { Map as MapLibreMap, AttributionControl, type StyleSpecification } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { GeoPoint } from '@belgiantrain/shared';
@@ -24,7 +24,7 @@ const pmtilesProtocol = new Protocol();
 maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile.bind(pmtilesProtocol));
 
 export interface MapOptions {
-  /** Train data credit (iRail · SNCB/NMBS), shown in the map's "i" attribution. */
+  /** Train data credit (NMBS/SNCB open data · iRail API), shown in the map's "i" attribution. */
   attribution: string;
   styleLight: string;
   styleDark: string;
@@ -107,6 +107,8 @@ export function fitBenelux(
 export function createMap(container: HTMLElement, options: MapOptions): MapLibreMap {
   const minZoom = boundsFitZoom(options.mapBounds, container.clientWidth, container.clientHeight);
   const minPitch = options.allowFlat ? 0 : options.minPitch;
+  // Both themes' JSON is cached up front, so the dark-mode switch recolours without a fetch.
+  for (const url of [options.styleLight, options.styleDark]) loadStyle(url).catch(() => undefined);
   const map = new MapLibreMap({
     container,
     style: options.dark ? options.styleDark : options.styleLight,
@@ -147,15 +149,7 @@ function setupStyle(map: MapLibreMap, options: MapOptions): void {
     map.setTerrain({ source: 'terrain-dem', exaggeration: options.terrainExaggeration });
   }
 
-  map.setSky({
-    'sky-color': options.dark ? '#1c1d20' : '#dceaf5',
-    'horizon-color': options.dark ? '#1c1d20' : '#eaf3fa',
-    'fog-color': options.dark ? '#1c1d20' : '#eef4f8',
-    'sky-horizon-blend': 0.6,
-    'horizon-fog-blend': 0.7,
-    'fog-ground-blend': 0.8,
-    'atmosphere-blend': 0,
-  });
+  setSky(map, options.dark);
 
   // Soft light: the default 0.5 paints building walls dark grey.
   map.setLight({ anchor: 'viewport', intensity: 0.2 });
@@ -164,6 +158,22 @@ function setupStyle(map: MapLibreMap, options: MapOptions): void {
   addOutsideMask(map, options, String(paletteColor));
   addBuildings(map);
 }
+
+function setSky(map: MapLibreMap, dark: boolean): void {
+  map.setSky({
+    'sky-color': dark ? '#1c1d20' : '#dceaf5',
+    'horizon-color': dark ? '#1c1d20' : '#eaf3fa',
+    'fog-color': dark ? '#1c1d20' : '#eef4f8',
+    'sky-horizon-blend': 0.6,
+    'horizon-fog-blend': 0.7,
+    'fog-ground-blend': 0.8,
+    'atmosphere-blend': 0,
+  });
+}
+
+const boundaryColor = (dark: boolean): string => (dark ? '#5d6572' : '#9b9b93');
+const railColors = (dark: boolean): { core: string; casing: string } =>
+  dark ? { core: '#9aa0a6', casing: '#4a5058' } : { core: '#8d8d8d', casing: '#c7c4bb' };
 
 /** Fade/hide everything outside BE/NL/LU while keeping country boundaries. */
 async function addOutsideMask(map: MapLibreMap, options: MapOptions, color: string): Promise<void> {
@@ -205,7 +215,7 @@ async function addOutsideMask(map: MapLibreMap, options: MapOptions, color: stri
         type: 'line',
         source: 'benelux-countries',
         paint: {
-          'line-color': options.dark ? '#5d6572' : '#9b9b93',
+          'line-color': boundaryColor(options.dark),
           'line-width': 1,
           'line-dasharray': [2, 2],
           'line-opacity': 0.85,
@@ -306,8 +316,7 @@ export async function addRailLayer(
     }
   }
   if (map.getLayer('rail-casing')) return;
-  const core = dark ? '#9aa0a6' : '#8d8d8d';
-  const casing = dark ? '#4a5058' : '#c7c4bb';
+  const { core, casing } = railColors(dark);
   const vectorLayer: { 'source-layer'?: string } = isPmtiles ? { 'source-layer': 'rails' } : {};
   map.addLayer({
     id: 'rail-casing',
@@ -355,9 +364,51 @@ export function setRailVisibility(map: MapLibreMap, visible: boolean): void {
   }
 }
 
-export function setDarkMode(map: MapLibreMap, options: MapOptions, dark: boolean): void {
-  const style = dark ? options.styleDark : options.styleLight;
-  map.setStyle(style, { diff: false });
+const styleJson = new Map<string, Promise<StyleSpecification>>();
+
+function loadStyle(url: string): Promise<StyleSpecification> {
+  let pending = styleJson.get(url);
+  if (!pending) {
+    pending = fetch(url).then((response) => {
+      if (!response.ok) throw new Error(`style ${url}: ${response.status}`);
+      return response.json() as Promise<StyleSpecification>;
+    });
+    pending.catch(() => styleJson.delete(url));
+    styleJson.set(url, pending);
+  }
+  return pending;
+}
+
+/**
+ * Light and dark are the same basemap in other colours, so only paint values change: tiles,
+ * terrain and our own sources stay loaded. A style with different layers gets a full reload.
+ */
+export async function setDarkMode(map: MapLibreMap, options: MapOptions, dark: boolean): Promise<'recoloured' | 'reloaded'> {
+  const url = dark ? options.styleDark : options.styleLight;
+  const style = await loadStyle(url).catch(() => null);
+  if (!style || style.layers.some((layer) => !map.getLayer(layer.id))) {
+    map.setStyle(url, { diff: false });
+    return 'reloaded';
+  }
+  type PaintKey = Parameters<MapLibreMap['setPaintProperty']>[1];
+  for (const layer of style.layers) {
+    for (const [key, value] of Object.entries('paint' in layer ? (layer.paint ?? {}) : {})) {
+      map.setPaintProperty(layer.id, key as PaintKey, value);
+    }
+  }
+  setSky(map, dark);
+  const paint = (id: string, key: PaintKey, value: string): void => {
+    if (map.getLayer(id)) map.setPaintProperty(id, key, value);
+  };
+  paint('benelux-outside', 'fill-color', options.outsideColor);
+  paint('benelux-boundary', 'line-color', boundaryColor(dark));
+  const { core, casing } = railColors(dark);
+  paint('rail-casing', 'line-color', casing);
+  paint('rail-core', 'line-color', core);
+  paint('rail-sidings', 'line-color', core);
+  paint('3d-buildings', 'fill-extrusion-color', buildingColor());
+  paint('buildings-3d', 'fill-extrusion-color', buildingColor());
+  return 'recoloured';
 }
 
 export function addOpenRailwayMapOverlay(

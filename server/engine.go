@@ -219,7 +219,7 @@ func (e *Engine) snapshot(nowMs float64) []*TrainView {
 			}
 			if v := e.viewFor(t, nowMs); v != nil {
 				if e.comps != nil {
-					v.Composition = e.comps.summaryFor(v, nowMs)
+					v.Composition = e.comps.summaryFor(v, nowMs).withoutCars()
 				}
 				views = append(views, v)
 			}
@@ -437,6 +437,10 @@ func (e *Engine) detail(tripID string, nowMs float64, window bool) *TrainDetail 
 	v := e.viewFor(t, nowMs)
 	if v == nil {
 		return nil
+	}
+	if e.comps != nil {
+		// Same as the live feed; without it the card flips to "loading composition…" on every refresh.
+		v.Composition = e.comps.summaryFor(v, nowMs)
 	}
 	stops := make([]StopDetail, len(t.Stops))
 	for i, s := range t.Stops {

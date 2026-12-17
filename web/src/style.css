@@ -187,162 +187,176 @@ body:not(.dark) .icon-sun {
   flex-direction: column;
   gap: 10px;
   width: 302px;
-  max-height: min(68vh, 640px);
-  overflow: hidden;
   padding: 12px;
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--shadow);
 }
 
-/* Only the train list stretches; everything else keeps its height. */
-.filter-panel > :not(.train-list) {
-  flex-shrink: 0;
+/* The filter panel's only positioned child: the station list drops down over the chips. */
+.search {
+  position: relative;
 }
 
 .search input {
   width: 100%;
-  padding: 8px 10px;
+  padding: 11px 36px 11px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: transparent;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13.5px;
+}
+
+.search input::placeholder {
+  color: var(--muted);
 }
 
 .search input:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* iRail has ~40 line categories (S1, S10, â€¦): two columns, scrolling, so the train list stays visible. */
-.filter-list {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px 6px;
-  max-height: 136px;
-  overflow-y: auto;
-}
-
-.filter-all {
-  align-self: flex-end;
-  margin-bottom: -6px;
-  padding: 2px 4px;
+.search-clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 26px;
+  height: 26px;
   border: 0;
+  border-radius: 7px;
   background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12px;
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.search-clear:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  list-style: none;
+}
+
+.search-suggestions li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.filter-row {
-  display: grid;
-  grid-template-columns: 12px 1fr auto auto;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 4px;
-  border-radius: 8px;
+.search-suggestions li:hover,
+.search-suggestions li[aria-selected='true'] {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.suggestion-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: #fff;
   font-size: 12px;
-  cursor: pointer;
+  font-weight: 800;
 }
 
-.filter-row:hover {
-  background: rgba(47, 111, 208, 0.08);
-}
-
-.filter-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-
-.filter-count {
+.suggestion-head {
+  overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.switch-row {
+.suggestion-head b {
+  color: var(--bad);
+}
+
+.search-suggestions .delay {
+  flex: none;
+  margin-left: auto;
+  font-weight: 600;
+}
+
+/* Train types: outlined in the line colour, filled when picked. */
+.filter-chips {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 4px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.switch-row input {
-  accent-color: var(--accent);
-  width: 32px;
-  height: 18px;
-}
-
-.train-list {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-  border-top: 1px solid var(--line);
-}
-
-.train {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 6px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+.chip {
+  padding: 4px 11px;
+  border: 1.5px solid var(--chip);
+  border-radius: 999px;
   background: transparent;
   color: var(--text);
   font: inherit;
-  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.train:hover {
-  background: rgba(47, 111, 208, 0.08);
+.chip:hover {
+  background: color-mix(in srgb, var(--chip) 14%, transparent);
 }
 
-.train.is-selected {
-  border-color: var(--accent);
-  background: rgba(47, 111, 208, 0.12);
+.chip[aria-pressed='true'] {
+  background: var(--chip);
+  color: var(--chip-text, #fff);
+}
+
+/* "All" is outlined in the text colour, so pressed it needs the panel colour for its label. */
+.chip[data-group=''][aria-pressed='true'],
+.chip[data-all-lines][aria-pressed='true'] {
+  color: var(--panel);
+}
+
+/* Lines of the picked type (S1, S2…): one row that scrolls sideways. */
+.line-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+.line-chips .chip {
+  flex: none;
+}
+
+/* Delayed has a light warn colour in dark mode, so pressed it takes dark text there. */
+body.dark .chip[data-group='Delayed'][aria-pressed='true'] {
+  color: var(--panel);
 }
 
 /* Station search result: a station dot instead of the train number. */
 .station-result-icon {
   width: 10px;
   height: 10px;
+  flex: none;
   margin: 0 3px;
-  border: 2px solid #5c5c5c;
+  border: 2px solid currentColor;
   border-radius: 50%;
-  background: #fff;
-}
-
-.station-result .train-head {
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.train-label {
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.train-head {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .delay {
@@ -364,12 +378,6 @@ body:not(.dark) .icon-sun {
 
 .delay.muted {
   color: var(--muted);
-}
-
-.empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
 }
 
 /* Right control stack */
@@ -603,6 +611,7 @@ body:not(.dark) .icon-sun {
 .detail-head {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 14px 14px 10px;
@@ -654,11 +663,22 @@ body:not(.dark) .icon-sun {
   box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.18);
 }
 
+#close-detail {
+  margin-left: auto;
+}
+
 .detail-actions {
   display: flex;
   flex: none;
   gap: 6px;
   margin-left: auto;
+}
+
+/* Train card: cab / ride / follow get their own row under the train number. */
+#detail .detail-actions {
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  margin-left: 0;
 }
 
 .button {
@@ -670,6 +690,22 @@ body:not(.dark) .icon-sun {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+#cab-button,
+#ride-button,
+#follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#cab-button svg,
+#ride-button svg,
+#follow svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 .button:hover {
@@ -690,17 +726,23 @@ body:not(.dark) .icon-sun {
 
 .detail-dest {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 6px;
   min-width: 0;
   padding: 0 14px 10px;
 }
 
+/* Centred on the headsign's first line (20px × 1.2), so a wrapped name keeps it at the top. */
 .detail-arrow {
   flex: none;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .detail-headsign {
@@ -722,6 +764,278 @@ body:not(.dark) .icon-sun {
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.45;
+}
+
+/* "Train details" row: takes over the meta block's divider when it is shown. */
+.detail-meta:has(+ .detail-cars-row:not([hidden])) {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.detail-cars-row {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-cars {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.detail-cars:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.detail-cars svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.detail-cars-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.detail-cars-text > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.detail-cars-chevron {
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+/* Train details dialog: the carriages side by side, like the train on the platform. */
+.cars-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.cars-dialog[open] {
+  animation: pop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.cars-dialog::backdrop {
+  background: rgba(10, 12, 14, 0.45);
+}
+
+.cars-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 4px;
+}
+
+.cars-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.cars-totals {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cars-train {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 16px 14px;
+  overflow-x: auto;
+  list-style: none;
+  scroll-padding-inline: 16px;
+  scroll-snap-type: x proximity;
+}
+
+.car {
+  display: flex;
+  flex: 0 0 128px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 11.5px;
+  scroll-snap-align: start;
+}
+
+.car-body {
+  position: relative;
+  display: block;
+  height: 26px;
+  border-radius: 5px;
+  background: var(--train, color-mix(in srgb, var(--text) 16%, transparent));
+}
+
+/* Cab ends get a sloped nose; the windows move clear of it. */
+.car-body.nose-left {
+  border-top-left-radius: 26px 24px;
+}
+
+.car-body.nose-right {
+  border-top-right-radius: 26px 24px;
+}
+
+.nose-left .car-windows {
+  left: 22px;
+}
+
+.nose-right .car-windows {
+  right: 22px;
+}
+
+.car-windows {
+  position: absolute;
+  inset: 8px 9px 9px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.85) 0 11px, transparent 11px 15px);
+}
+
+.is-loco .car-body {
+  background: color-mix(in srgb, var(--train, var(--text)) 70%, #000);
+}
+
+.is-loco .car-windows {
+  right: auto;
+  width: 14px;
+}
+
+/* First class: the yellow band NMBS paints above the windows. */
+.has-first .car-body::after {
+  position: absolute;
+  top: 3px;
+  right: 8px;
+  left: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: #f2c200;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75); /* stays visible on orange and yellow trains */
+  content: '';
+}
+
+.car-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.car-name span {
+  display: block;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.car-class {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.car-class b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.car-class.first b {
+  background: #f2c200;
+  color: #2b2f33;
+}
+
+.car-seats-none {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.car-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 24px;
+  margin-top: auto;
+}
+
+.car-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cars-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  list-style: none;
+}
+
+.cars-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cars-legend .car-icon {
+  width: 20px;
+  height: 20px;
+  padding: 2px;
 }
 
 .detail-meta .delay {
@@ -766,10 +1080,10 @@ body:not(.dark) .icon-sun {
   position: absolute;
   top: 16px;
   bottom: -2px;
-  left: 5px;
-  width: 2px;
+  left: 4.5px;
+  width: 3px;
   border-radius: 2px;
-  background: var(--line);
+  background: var(--train, var(--line));
   content: '';
 }
 
@@ -787,7 +1101,7 @@ body:not(.dark) .icon-sun {
   left: 0;
   width: 12px;
   height: 12px;
-  border: 2px solid var(--muted);
+  border: 2px solid var(--train, var(--muted));
   border-radius: 50%;
   background: var(--panel);
 }
@@ -938,18 +1252,13 @@ body:not(.dark) .icon-sun {
   opacity: 0.55;
 }
 
-.stop.is-past .stop-dot {
-  background: var(--muted);
-}
-
+.stop.is-past .stop-dot,
 .stop.is-current .stop-dot {
-  border-color: var(--accent);
-  background: var(--accent);
+  background: var(--train, var(--accent));
 }
 
 .stop.is-next .stop-dot {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(47, 111, 208, 0.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--train, var(--accent)) 22%, transparent);
 }
 
 .stop.is-current .stop-name,
@@ -1284,7 +1593,6 @@ div.board-train {
     top: 58px;
     left: 10px;
     width: calc(100vw - 20px);
-    max-height: 56vh;
   }
 
   .control-stack {
@@ -1383,8 +1691,7 @@ div.board-train {
 
 .control,
 .button,
-.train,
-.filter-row,
+.chip,
 .board-train,
 .detail-more,
 .layers-menu label {
@@ -1394,12 +1701,6 @@ div.board-train {
 .control:active,
 .button:active {
   transform: scale(0.94);
-}
-
-/* Theme switch: main.ts crossfades the old and new look with a view transition. */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 400ms;
 }
 
 @media (max-width: 760px) {
@@ -1430,4 +1731,537 @@ div.board-train {
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+/* Cab view: the map is the view through the windscreen; everything else is the cab. */
+body.cab-view #app > :not(#map),
+body.ride-view #app > :not(#map) {
+  visibility: hidden;
+}
+
+/* Ride along: the map follows the train; a panel at the bottom tells the trip so far. */
+.ride[hidden] {
+  display: none;
+}
+
+.ride-top {
+  position: fixed;
+  z-index: 50;
+  top: 14px;
+  right: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.ride-top > * {
+  pointer-events: auto;
+}
+
+.ride-shot {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--panel-soft);
+  box-shadow: var(--shadow);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ride-panel {
+  position: fixed;
+  z-index: 50;
+  bottom: 14px;
+  left: 50%;
+  display: grid;
+  gap: 6px;
+  width: min(640px, calc(100vw - 28px));
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-soft);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+  backdrop-filter: blur(8px);
+}
+
+.ride-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.ride-dest {
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ride-speed {
+  font-weight: 700;
+}
+
+.ride-panel .cab-label {
+  width: 66px;
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.ride-next,
+.ride-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ride-num {
+  min-width: 150px;
+  text-align: right;
+}
+
+.ride-bar {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.ride-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.ride-bar b {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.ride-ends,
+.ride-climb {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 74px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ride-profile {
+  flex: 1;
+  height: 38px;
+}
+
+.ride-profile .area {
+  fill: var(--line);
+}
+
+.ride-profile .area.done {
+  fill: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.ride-profile .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.ride-profile .now {
+  stroke: var(--text);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.cab {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  overflow: hidden;
+  color: #e8eaf0;
+  font-variant-numeric: tabular-nums;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.cab.is-dragging {
+  cursor: grabbing;
+}
+
+.cab-dash,
+.cab-top {
+  cursor: default;
+}
+
+.cab-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.cab-top kbd + kbd {
+  margin-left: 2px;
+}
+
+.cab[hidden] {
+  display: none;
+}
+
+/*
+ * The whole cab around the driver, in vh: x 0 (straight ahead) sits at 300vh, the screen top
+ * at 40vh. cab.ts slides and scales it as the head turns; see WINDOWS for the layout.
+ */
+.cab-interior {
+  position: absolute;
+  top: -40vh;
+  left: calc(50vw - 300vh);
+  width: 600vh;
+  height: 180vh;
+  transform-origin: 300vh 90vh;
+  will-change: transform;
+}
+
+.cab-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cab-rail {
+  fill: none;
+  stroke: #2e323a;
+  stroke-width: 0.8;
+  stroke-linecap: round;
+}
+
+.cab-top {
+  position: absolute;
+  top: 1.2vh;
+  right: 5vw;
+  left: 5vw;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #9aa1ad;
+}
+
+.cab-top kbd {
+  padding: 1px 5px;
+  border: 1px solid #454a55;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.cab-exit {
+  padding: 6px 14px;
+  border: 1px solid #454a55;
+  border-radius: 999px;
+  background: #1b1d22;
+  color: #e8eaf0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cab-exit:hover {
+  border-color: #ffd400;
+  color: #ffd400;
+}
+
+/* Spans ±72° in front, fading into the side walls; the lower 40vh is only seen when looking down. */
+.cab-dash {
+  position: absolute;
+  top: 104vh;
+  left: 180vh;
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2.6vw, 40px);
+  width: 240vh;
+  height: 76vh;
+  padding: 0 3vw 40vh;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  border-top: 3px solid #ffd400;
+  border-radius: 50% 50% 0 0 / 34px 34px 0 0;
+  background:
+    radial-gradient(120% 90% at 50% 0%, #2a2e36, transparent 70%),
+    linear-gradient(#1d2026, #0c0d10);
+  box-shadow: 0 -2px 14px rgba(255, 212, 0, 0.25), inset 0 6px 14px rgba(0, 0, 0, 0.5);
+}
+
+.cab-dial {
+  position: relative;
+  flex: none;
+  width: clamp(120px, 15vw, 200px);
+  aspect-ratio: 1;
+}
+
+.cab-speed {
+  --v: var(--speed, 0);
+}
+
+.cab-brake {
+  --v: var(--brake, 0);
+  width: clamp(100px, 11vw, 150px);
+}
+
+.cab-dial svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cab-dial .bezel {
+  fill: #0b0c0f;
+  stroke: #3a3e47;
+  stroke-width: 2.5;
+}
+
+.cab-dial .arc {
+  fill: none;
+  stroke: #2c3038;
+  stroke-width: 1;
+}
+
+.cab-dial line {
+  stroke: #6f7683;
+  stroke-width: 0.7;
+}
+
+.cab-dial line.major {
+  stroke: #e8eaf0;
+  stroke-width: 1.4;
+}
+
+.cab-dial text {
+  fill: #c8ccd4;
+  font-size: 5px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.cab-dial text.unit {
+  fill: #7d8596;
+  font-size: 5px;
+}
+
+.cab-dial .needle {
+  fill: #ff5a36;
+  filter: drop-shadow(0 0 1.5px rgba(255, 90, 54, 0.8));
+  transform: rotate(calc(-120deg + var(--v) * 240deg));
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+  transition: transform 0.4s linear;
+}
+
+.cab-dial .hub {
+  fill: #2b2f37;
+  stroke: #555b66;
+}
+
+.cab-readout {
+  position: absolute;
+  bottom: 13%;
+  left: 50%;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #07150e;
+  color: #5cff9d;
+  font: 600 clamp(10px, 1vw, 13px) / 1.4 ui-monospace, Consolas, monospace;
+  white-space: nowrap;
+  text-shadow: 0 0 6px rgba(92, 255, 157, 0.6);
+  transform: translateX(-50%);
+}
+
+.cab-screen {
+  display: grid;
+  flex: 0 1 340px;
+  grid-template-columns: minmax(0, 1fr); /* long station names must not widen the screen */
+  gap: 4px;
+  min-width: 220px;
+  padding: 12px 16px 14px;
+  border: 2px solid #2a2d34;
+  border-radius: 10px;
+  background: linear-gradient(#08090c, #040506);
+  box-shadow: 0 0 0 6px #16181d, inset 0 0 26px rgba(80, 140, 255, 0.12);
+}
+
+.cab-screen-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+
+.cab-clock {
+  flex: none;
+  margin-left: auto;
+  color: #9aa1ad;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.cab-label {
+  color: #7d8596;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.cab-next {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: clamp(16px, 1.7vw, 22px);
+  font-weight: 800;
+}
+
+.cab-next span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cab-time {
+  flex: none;
+  margin-left: auto;
+  color: #ffd400;
+}
+
+.cab-dest {
+  overflow: hidden;
+  color: #b9c0cc;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cab-delay {
+  color: #ff8a3d;
+  font-weight: 700;
+}
+
+.cab-lever {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 52px;
+  height: clamp(110px, 14vw, 170px);
+  padding: 6px 0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #0b0c0f, #1a1c21 50%, #0b0c0f);
+  box-shadow: inset 0 0 0 1px #33363e;
+  color: #7d8596;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.cab-lever::before {
+  position: absolute;
+  top: 12%;
+  bottom: 12%;
+  left: calc(50% - 2px);
+  width: 4px;
+  border-radius: 2px;
+  background: #000;
+  content: '';
+}
+
+.cab-lever span {
+  position: relative;
+  left: -20px;
+}
+
+/* Positive --lever is traction (towards T), negative is braking (towards R). */
+.cab-lever i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(#e6e8ec, #8d929b);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, calc(-50% - var(--lever, 0) * 280%));
+  transition: transform 0.6s ease;
+}
+
+.cab-panel {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  justify-items: center;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #101216;
+  box-shadow: inset 0 0 0 1px #2c3038;
+}
+
+.cab-panel-title {
+  color: #9aa1ad;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.cab-lamps {
+  display: flex;
+  gap: 6px;
+}
+
+.cab-lamps i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #23272e;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.cab-lamps i.on {
+  background: #3cff8a;
+  box-shadow: 0 0 8px #3cff8a;
+}
+
+.cab-doors {
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: #23272e;
+  color: #7d8596;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cab-doors.on {
+  background: #ffb000;
+  box-shadow: 0 0 10px rgba(255, 176, 0, 0.7);
+  color: #1a1200;
+}
+
+@media (max-width: 760px) {
+  .cab-lever,
+  .cab-brake,
+  .cab-panel {
+    display: none;
+  }
 }
