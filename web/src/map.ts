@@ -24,7 +24,7 @@ const pmtilesProtocol = new Protocol();
 maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile.bind(pmtilesProtocol));
 
 export interface MapOptions {
-  /** Train data credit (iRail · SNCB/NMBS), shown in the map's "i" attribution. */
+  /** Train data credit (NMBS/SNCB open data · iRail API), shown in the map's "i" attribution. */
   attribution: string;
   styleLight: string;
   styleDark: string;

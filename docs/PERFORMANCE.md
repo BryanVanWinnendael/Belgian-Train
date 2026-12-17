@@ -3,10 +3,9 @@
 Goal: the map loads fast and clicking a train feels instant. Positions are still estimates; nothing
 here changes what is shown, only how quickly it gets there.
 
-> **Server numbers are historical.** Most of the numbers below were taken on the Node/Fastify server
-> while it still read a GTFS feed; the server is now Go on iRail (see "Server memory" for current
-> numbers). File and function names in the bottleneck list refer to that code. The browser-side
-> numbers and the WS protocol are unaffected. Re-run `npm run perf` for current server numbers.
+> **Server numbers 1–5 are historical**, from the old Node/Fastify server; file names there refer to
+> that code. The server is now Go (current memory under "Server memory"); browser numbers and the WS
+> protocol still apply. Re-run `npm run perf` for current server numbers.
 
 ## How to measure
 
@@ -42,7 +41,7 @@ the config request.
 | Tick | < 20 ms | ~3 s (after the code changes, before the Luxon fix) | p50 6.7–7.5 ms, p99 8.8–11.7 ms |
 
 ¹ The production build at `483fede` shipped without the MapLibre worker, so the map never loaded in
-production. There is no browser baseline to compare against (see "Production worker" below).
+production. There is no browser baseline to compare against (fix: `DECISIONS.md` → Map, Vite).
 ² The baseline snapshot leaves out positions; clients computed them. The current one carries the
 head lon/lat/bearing, which is why it is slightly larger at the same train count.
 ³ The baseline drew trips from per-segment requests; `/api/trips/:id/geometry` is new.
@@ -75,6 +74,28 @@ Each one was found in a measurement, fixed, and measured again.
    doubles are rounded (5 decimals for lon/lat, integer metres and degrees).
 5. **Stale click measures.** The perf panel could report the previous click's `click-stops`. That was
    a measurement bug, not a product bug, but it hid the real cold-click cost.
+6. **Redrawing every frame while idle** (December 2026, Go server, real GPU). `LiveTrains.frame`
+   rebuilt every deck layer on every animation frame, which also kept MapLibre rendering
+   non-stop, even at country zoom where nothing moves a visible pixel. It now rebuilds only after
+   `min(250, 0.5 · metresPerPixel / 45 m/s · 1000)` ms, or at once when zoom, tilt, rotation or
+   selection change; filters, toggles and style loads call `live.redraw()`. Cab and ride rebuild
+   every frame. Trains a quarter of a screen outside the view are kept so panning needs no rebuild.
+   Idle map renders per second, Brussels, 1280×860:
+
+   | View | z8 | z9.5 | z11 | z13 | z15 | 3D z16 |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | Before | 144 | 57 | 85 | 91 | 95 | 71 |
+   | After | 8 | 8 | 8 | 18 | 52 | 84 |
+
+7. **Linear track lookups.** `pointAtDistance` and `polylineSlice` scanned the trip polyline from the
+   start (IC 440: 6,775 points) several times per train per frame, and were the top self-time
+   function in the CPU profile. `segmentIndex` (binary search, `shared/src/geo.ts`, tested against the
+   old scan in `shared/test/geo.test.ts`) removed them from the profile. Band paths are computed once
+   per frame and shared by the casing and the band layer.
+8. **Full-precision trip geometry.** Coordinates went out with 17 digits. `roundedTrip`
+   (`server/http.go`) rounds to 6 decimals (~10 cm) and distances to 0.1 m: IC 440 went from 470 kB
+   to 283 kB raw, and loading the zoomed-out Brussels view from 6.2 MB to 3.1 MB transferred (16.7 MB
+   to 10.4 MB decoded JSON to parse).
 
 ## Server memory
 
@@ -103,24 +124,10 @@ Why each change was made: `DECISIONS.md` → Server → "Memory is tuned for an 
 ## Investigated and not a bottleneck
 
 - Train detail REST: ~2 ms server time, cold or warm, before and after.
-- Trip geometry REST: 2–4 ms server time; the cost is transfer, now compressed.
+- Trip geometry REST: 2–4 ms server time; the cost is transfer, now compressed and rounded (see 8 above).
 - PMTiles range requests: ~2 ms server time, 20–40 KB per tile range.
 - WS snapshot size: well inside budget even when projected to 1,000 trains.
 - Steady-state tick: under 12 ms p99, so moving it to a worker thread is not justified.
-
-## Production worker
-
-MapLibre v6 resolves its worker from `import.meta.url` at runtime, which Vite does not rewrite, so
-`web/dist` had no worker and the production map never loaded. `web/src/map.ts` now imports the
-worker with `?url` and calls `setWorkerUrl` in production builds. Because the GeoJSON endpoints now
-refuse large files, `.env.example` points the rail and buildings URLs at the `.pmtiles` files.
-
-## Hardening from review
-
-Viewport messages are validated and throttled. Missed diffs trigger a resync. The dictionary is
-capped at 50,000 entries. The snapshot is built and gzipped once per tick. Clients reconnect with
-jitter. Failed geometry fetches back off. Details are always refetched after the cached first
-paint. Details are in `DECISIONS.md` under "Server".
 
 ## Method notes
 
