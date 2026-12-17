@@ -63,7 +63,8 @@ Non-obvious choices that still hold, and why. Measurements and budgets are in
   zip's `feed_info.txt`, plus the licence link and change note CC BY 4.0 asks for.
 - **GTFS needs a Belgian Mobility Standard key in production.** Anonymous access allows 100
   requests/day; polling uses up to ~2,900. Standard (free, 12,000/day, 500/min) sends the key as
-  `bmc-partner-key` to `api.belgianmobility.io`. The header is only added for that host, so a
+  `bmc-partner-key` to the developer portal's gateway (`api-management-opendata-production`), the
+  host the portal lists for its APIs; the FAQ's `api.belgianmobility.io` rejects these keys. The header is only added for that host, so a
   redirect cannot leak it.
 
 ## Server

@@ -217,10 +217,11 @@ func loadEnvFile(path string) {
 	}
 }
 
-// gtfsDefaultURL: keyed requests go to api.belgianmobility.io, anonymous ones to the discovery host.
+// gtfsDefaultURL: keyed requests go to the developer portal's gateway, which issues the Standard keys
+// (they are rejected as invalid on api.belgianmobility.io); anonymous ones to the discovery host.
 func gtfsDefaultURL(key string) string {
 	if key != "" {
-		return "https://api.belgianmobility.io/api/gtfs/feed/nmbssncb"
+		return "https://api-management-opendata-production.azure-api.net/api/gtfs/feed/nmbssncb"
 	}
 	return "https://api-management-discovery-production.azure-api.net/api/gtfs/feed/nmbssncb"
 }
