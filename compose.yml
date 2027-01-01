@@ -1,11 +1,28 @@
 # Production: `docker compose pull && docker compose up -d`, next to a .env and a data/ folder.
-# nginx (deploy/nginx/belgiantrain.conf) proxies the public domain to 127.0.0.1:3001.
+# Traefik (its own compose project) finds the container by its labels, and handles HTTPS and the certificate.
+name: belgiantrain
 services:
   belgiantrain:
+    container_name: belgiantrain
     image: ghcr.io/bryanvanwinnendael/belgian-train:latest
     restart: unless-stopped
-    ports:
-      - '127.0.0.1:3001:3001' # only nginx on this host reaches it
-    env_file: .env # at least GTFS_API_KEY and IRAIL_USER_AGENT with your own contact details
+    env_file: .env # at least DOMAIN, GTFS_API_KEY, and IRAIL_USER_AGENT with your own contact details
+    environment:
+      PORT: 3001 # fixed: the Traefik label and the image's health check use it
     volumes:
       - ./data:/app/data # rail-graph.json, *.pmtiles, cache/; must be owned by uid 1000
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.belgiantrain.rule=Host(`${DOMAIN:?set DOMAIN in .env}`)
+      - traefik.http.routers.belgiantrain.entrypoints=https
+      - traefik.http.routers.belgiantrain.middlewares=belgiantrain-ratelimit
+      # Per IP address, 429 above it. Panning the map loads many tiles at once, so the burst is high.
+      - traefik.http.middlewares.belgiantrain-ratelimit.ratelimit.average=50
+      - traefik.http.middlewares.belgiantrain-ratelimit.ratelimit.burst=200
+      - traefik.http.services.belgiantrain.loadbalancer.server.port=3001
+    networks:
+      - traefik
+networks:
+  # Shared with Traefik: `docker network create traefik`
+  traefik:
+    external: true

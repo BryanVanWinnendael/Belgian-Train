@@ -270,25 +270,23 @@ mkdir -p data/cache
 scp dev:belgiantrain/data/{rail-graph.json,rail-lines.pmtiles,buildings.pmtiles} data/
 scp dev:belgiantrain/data/cache/geometry.bin data/cache/   # optional: skips re-routing
 sudo chown -R 1000:1000 data                               # the image runs as uid 1000
-cp .env.example .env   # set GTFS_API_KEY and IRAIL_USER_AGENT
+cp .env.example .env   # set DOMAIN, GTFS_API_KEY and IRAIL_USER_AGENT
 docker compose pull && docker compose up -d   # also to update
 ```
 
-`compose.yml` runs the image on `127.0.0.1:3001`. The GHCR package starts private: make it public or
-`docker login ghcr.io` with a `read:packages` token.
+The GHCR package starts private: make it public or `docker login ghcr.io` with a `read:packages` token.
 
-**nginx + Cloudflare.** `deploy/nginx/belgiantrain.conf` proxies `belgiantrain.bryanvanw.me` to the
-container, including the `/ws` upgrade. In Cloudflare add a proxied `A` record, set SSL/TLS to
-**Full (strict)** and save an Origin Certificate as
-`/etc/ssl/cloudflare/belgiantrain.bryanvanw.me.{pem,key}`, then:
+**Traefik.** `compose.yml` publishes no port. Traefik runs as its own compose project and reaches the
+container over the external `traefik` network (`docker network create traefik`, once). The labels route
+`DOMAIN` from `.env` to port 3001, including the `/ws` upgrade. They expect an `https` entrypoint
+with a default certificate resolver, and an HTTP to HTTPS redirect, in Traefik's own config. The domain
+must point at the server, with port 80 reachable for the Let's Encrypt HTTP challenge.
 
-```bash
-sudo cp deploy/nginx/belgiantrain.conf /etc/nginx/sites-available/
-sudo ln -s /etc/nginx/sites-available/belgiantrain.conf /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-```
+The labels also limit each IP address to 50 requests per second, with bursts of 200; above that Traefik
+answers 429. Behind a proxy such as Cloudflare, Traefik sees the proxy's address, so visitors would share
+a limit: set `ratelimit.sourcecriterion` (and the entrypoint's `forwardedHeaders.trustedIPs`) first.
 
-Add TLS and a CSP at the proxy for a public deploy; the map loads tiles from
+Add a CSP at the proxy for a public deploy; the map loads tiles from
 `tiles.openfreemap.org` and `s3.amazonaws.com`, plus `tiles.openrailwaymap.org` when that overlay is
 on (its public server is not meant for heavy traffic).
 
